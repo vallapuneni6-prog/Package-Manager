@@ -1,0 +1,247 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function emailToKey(email) {
+      return email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
+    function isOwner() {
+      return isVerified() && (
+        request.auth.token.email == 'vallapuneni6@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isRegisteredManager() {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() <= 160 &&
+        exists(/databases/$(database)/documents/managers/$(emailToKey(request.auth.token.email)));
+    }
+
+    function isAuthorizedStaff() {
+      return isOwner() || isRegisteredManager();
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidPackageTemplate(data) {
+      return data.keys().hasAll(['id', 'code', 'packageValue', 'serviceValue', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'code', 'packageValue', 'serviceValue', 'createdAt', 'createdBy']) &&
+        isValidId(data.id) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 100 &&
+        data.packageValue is number && data.packageValue >= 0 &&
+        data.serviceValue is number && data.serviceValue >= 0 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['id', 'mobileNo', 'name', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'mobileNo', 'name', 'createdAt', 'createdBy']) &&
+        isValidId(data.id) &&
+        data.mobileNo is string && data.mobileNo.size() == 10 && data.mobileNo.matches('^[0-9]{10}$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidManagerAccount(data) {
+      return data.keys().hasAll(['id', 'name', 'mobileNo', 'email', 'passcodeHash', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'name', 'mobileNo', 'email', 'passcodeHash', 'createdAt', 'createdBy']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.mobileNo is string && data.mobileNo.size() == 10 && data.mobileNo.matches('^[0-9]{10}$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.passcodeHash is string && data.passcodeHash.size() >= 1 && data.passcodeHash.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidSoldPackage(data) {
+      return data.keys().hasAll([
+          'id', 'receiptNo', 'customerId', 'customerMobileNo', 'customerName',
+          'packageId', 'packageValue', 'serviceValue', 'servicesUsedTotal',
+          'servicesCount', 'assignedAt', 'createdBy'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'receiptNo', 'customerId', 'customerMobileNo', 'customerName',
+          'packageId', 'packageValue', 'serviceValue', 'servicesUsedTotal',
+          'servicesCount', 'assignedAt', 'createdBy'
+        ]) &&
+        isValidId(data.id) &&
+        data.receiptNo is string && data.receiptNo.size() >= 1 && data.receiptNo.size() <= 40 &&
+        isValidId(data.customerId) &&
+        data.customerMobileNo is string && data.customerMobileNo.size() == 10 && data.customerMobileNo.matches('^[0-9]{10}$') &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        isValidId(data.packageId) &&
+        data.packageValue is number && data.packageValue >= 0 &&
+        data.serviceValue is number && data.serviceValue >= 0 &&
+        data.servicesUsedTotal is number && data.servicesUsedTotal >= 0 &&
+        data.servicesCount is number && data.servicesCount >= 0 &&
+        data.assignedAt is string && data.assignedAt.size() >= 1 && data.assignedAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidSoldServiceItem(data) {
+      return data.keys().hasAll(['id', 'serviceName', 'priceInclGst', 'date', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'serviceName', 'priceInclGst', 'date', 'createdAt', 'createdBy']) &&
+        isValidId(data.id) &&
+        data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 200 &&
+        data.priceInclGst is number && data.priceInclGst >= 0 &&
+        data.date is string && data.date.size() <= 20 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    // --- Collection Rules ---
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerified() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /packages/{packageId} {
+      allow get: if isValidId(packageId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff() && existing().code is string;
+      allow create: if isValidId(packageId) &&
+        isAuthorizedStaff() &&
+        isValidPackageTemplate(incoming()) &&
+        incoming().id == packageId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(packageId) &&
+        isOwner() &&
+        isValidPackageTemplate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'packageValue', 'serviceValue']) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(packageId) && isOwner();
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff() && existing().mobileNo is string;
+      allow create: if isValidId(customerId) &&
+        isAuthorizedStaff() &&
+        isValidCustomer(incoming()) &&
+        incoming().id == customerId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(customerId) &&
+        isAuthorizedStaff() &&
+        isValidCustomer(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name']) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().mobileNo == existing().mobileNo;
+      allow delete: if isValidId(customerId) && isOwner();
+    }
+
+    match /managers/{managerId} {
+      allow get: if isValidId(managerId) && isVerified() && (
+        isOwner() || (request.auth.token.email is string && managerId == emailToKey(request.auth.token.email))
+      );
+      allow list: if isOwner() && existing().email is string;
+      allow create: if isValidId(managerId) &&
+        isOwner() &&
+        isValidManagerAccount(incoming()) &&
+        incoming().id == managerId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(managerId) &&
+        isOwner() &&
+        isValidManagerAccount(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mobileNo', 'passcodeHash']) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().email == existing().email;
+      allow delete: if isValidId(managerId) && isOwner();
+    }
+
+    match /soldPackages/{soldPackageId} {
+      allow get: if isValidId(soldPackageId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff() && existing().customerMobileNo is string;
+      allow create: if isValidId(soldPackageId) &&
+        isAuthorizedStaff() &&
+        isValidSoldPackage(incoming()) &&
+        incoming().id == soldPackageId &&
+        incoming().createdBy == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+        existsAfter(/databases/$(database)/documents/packages/$(incoming().packageId));
+      allow update: if isValidId(soldPackageId) &&
+        isAuthorizedStaff() &&
+        isValidSoldPackage(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().customerId == existing().customerId &&
+        incoming().customerMobileNo == existing().customerMobileNo &&
+        incoming().receiptNo == existing().receiptNo &&
+        (
+          (
+            isOwner() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'packageId', 'packageValue', 'serviceValue',
+              'servicesUsedTotal', 'servicesCount', 'assignedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['servicesUsedTotal', 'servicesCount']) &&
+            incoming().packageValue == existing().packageValue &&
+            incoming().serviceValue == existing().serviceValue &&
+            incoming().assignedAt == existing().assignedAt
+          )
+        );
+      allow delete: if isValidId(soldPackageId) && isOwner();
+
+      match /services/{serviceId} {
+        allow get: if isValidId(soldPackageId) && isValidId(serviceId) && isAuthorizedStaff();
+        allow list: if isValidId(soldPackageId) && isAuthorizedStaff() && existing().serviceName is string;
+        allow create: if isValidId(soldPackageId) &&
+          isValidId(serviceId) &&
+          isAuthorizedStaff() &&
+          isValidSoldServiceItem(incoming()) &&
+          incoming().id == serviceId &&
+          incoming().createdBy == request.auth.uid &&
+          existsAfter(/databases/$(database)/documents/soldPackages/$(soldPackageId));
+        allow update: if isValidId(soldPackageId) &&
+          isValidId(serviceId) &&
+          isOwner() &&
+          isValidSoldServiceItem(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['serviceName', 'priceInclGst', 'date']) &&
+          incoming().id == existing().id &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(soldPackageId) && isValidId(serviceId) && isOwner();
+      }
+    }
+  }
+}

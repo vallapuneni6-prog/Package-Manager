@@ -1,0 +1,6 @@
+{
+  "name": "Salon Package Manager",
+  "description": "Salon management console for creating value packages, assigning customer packages with GST-inclusive services and multi-staff attribution, and tracking staff performance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "PackageTemplate": {
+      "title": "PackageTemplate",
+      "description": "Reusable salon value package definition created when assigning or importing packages (Pay X Get Y).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "packageValue": {
+          "type": "number"
+        },
+        "serviceValue": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "code", "packageValue", "serviceValue", "createdAt", "createdBy"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Salon customer profile keyed by 10-digit mobile number.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mobileNo": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "mobileNo", "name", "createdAt", "createdBy"]
+    },
+    "ManagerAccount": {
+      "title": "ManagerAccount",
+      "description": "Authorized salon manager registered by the owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mobileNo": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "passcodeHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "name", "mobileNo", "email", "passcodeHash", "createdAt", "createdBy"]
+    },
+    "SoldPackage": {
+      "title": "SoldPackage",
+      "description": "Customer-assigned salon package with cached usage totals for dashboard KPIs and active filtering.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiptNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerMobileNo": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "packageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packageValue": {
+          "type": "number"
+        },
+        "serviceValue": {
+          "type": "number"
+        },
+        "servicesUsedTotal": {
+          "type": "number"
+        },
+        "servicesCount": {
+          "type": "number"
+        },
+        "assignedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "receiptNo",
+        "customerId",
+        "customerMobileNo",
+        "customerName",
+        "packageId",
+        "packageValue",
+        "serviceValue",
+        "servicesUsedTotal",
+        "servicesCount",
+        "assignedAt",
+        "createdBy"
+      ]
+    },
+    "SoldServiceItem": {
+      "title": "SoldServiceItem",
+      "description": "Individual service visit deduction recorded under a customer sold package.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "priceInclGst": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "serviceName", "priceInclGst", "date", "createdAt", "createdBy"]
+    }
+  },
+  "firestore": {
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/PackageTemplate" },
+      "description": "Salon package templates created during assignment or import."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer directory documents keyed by 10-digit mobile number."
+    },
+    "/managers/{managerId}": {
+      "schema": { "$ref": "#/entities/ManagerAccount" },
+      "description": "Salon manager accounts managed by the salon owner."
+    },
+    "/soldPackages/{soldPackageId}": {
+      "schema": { "$ref": "#/entities/SoldPackage" },
+      "description": "Packages assigned to customers, storing total paid, service worth, and cumulative used amount."
+    },
+    "/soldPackages/{soldPackageId}/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/SoldServiceItem" },
+      "description": "Chronological service visit deductions belonging to a sold package."
+    }
+  }
+}
