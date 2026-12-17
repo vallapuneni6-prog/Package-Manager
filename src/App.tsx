@@ -64,6 +64,11 @@ export default function App() {
   const [selectedHistoryPackage, setSelectedHistoryPackage] =
     useState<SoldPackage | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<Error | null>(null);
+
+  if (syncError) {
+    throw syncError;
+  }
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -134,19 +139,31 @@ export default function App() {
   useEffect(() => {
     if (!isAuthorized) return;
 
-    const unsubSold = subscribeSoldPackages((soldPackages) => {
-      setDb((prev) => ({ ...prev, soldPackages }));
-    });
-    const unsubCust = subscribeCustomers((customers) => {
-      setDb((prev) => ({ ...prev, customers }));
-    });
-    const unsubPkg = subscribePackages((packages) => {
-      setDb((prev) => ({ ...prev, packages }));
-    });
+    const unsubSold = subscribeSoldPackages(
+      (soldPackages) => {
+        setDb((prev) => ({ ...prev, soldPackages }));
+      },
+      setSyncError
+    );
+    const unsubCust = subscribeCustomers(
+      (customers) => {
+        setDb((prev) => ({ ...prev, customers }));
+      },
+      setSyncError
+    );
+    const unsubPkg = subscribePackages(
+      (packages) => {
+        setDb((prev) => ({ ...prev, packages }));
+      },
+      setSyncError
+    );
     const unsubMgr = isOwnerUser
-      ? subscribeManagers((managers) => {
-          setDb((prev) => ({ ...prev, managers }));
-        })
+      ? subscribeManagers(
+          (managers) => {
+            setDb((prev) => ({ ...prev, managers }));
+          },
+          setSyncError
+        )
       : () => {};
 
     return () => {

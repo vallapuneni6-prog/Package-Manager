@@ -121,7 +121,8 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
 }
 
 export function subscribeSoldPackages(
-  onData: (items: SoldPackage[]) => void
+  onData: (items: SoldPackage[]) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const path = 'soldPackages';
   const q = query(
@@ -147,12 +148,23 @@ export function subscribeSoldPackages(
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
     }
   );
 }
 
-export function subscribeCustomers(onData: (items: Customer[]) => void): () => void {
+export function subscribeCustomers(
+  onData: (items: Customer[]) => void,
+  onError?: (err: Error) => void
+): () => void {
   const path = 'customers';
   const q = query(collection(db, path), limit(SUBSCRIPTION_LIMIT));
   return onSnapshot(
@@ -165,13 +177,22 @@ export function subscribeCustomers(onData: (items: Customer[]) => void): () => v
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
     }
   );
 }
 
 export function subscribePackages(
-  onData: (items: PackageTemplate[]) => void
+  onData: (items: PackageTemplate[]) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const path = 'packages';
   const q = query(collection(db, path), limit(SUBSCRIPTION_LIMIT));
@@ -185,13 +206,22 @@ export function subscribePackages(
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
     }
   );
 }
 
 export function subscribeManagers(
-  onData: (items: ManagerAccount[]) => void
+  onData: (items: ManagerAccount[]) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const path = 'managers';
   const q = query(
@@ -209,7 +239,15 @@ export function subscribeManagers(
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
     }
   );
 }

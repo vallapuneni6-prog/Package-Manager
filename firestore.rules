@@ -139,7 +139,7 @@ service cloud.firestore {
 
     match /packages/{packageId} {
       allow get: if isValidId(packageId) && isAuthorizedStaff();
-      allow list: if isAuthorizedStaff() && existing().code is string;
+      allow list: if isAuthorizedStaff();
       allow create: if isValidId(packageId) &&
         isAuthorizedStaff() &&
         isValidPackageTemplate(incoming()) &&
@@ -157,7 +157,7 @@ service cloud.firestore {
 
     match /customers/{customerId} {
       allow get: if isValidId(customerId) && isAuthorizedStaff();
-      allow list: if isAuthorizedStaff() && existing().mobileNo is string;
+      allow list: if isAuthorizedStaff();
       allow create: if isValidId(customerId) &&
         isAuthorizedStaff() &&
         isValidCustomer(incoming()) &&
@@ -189,7 +189,7 @@ service cloud.firestore {
           )
         )
       );
-      allow list: if isOwner() && existing().email is string;
+      allow list: if isOwner();
       allow create: if isValidId(managerId) &&
         isOwner() &&
         isValidManagerAccount(incoming()) &&
@@ -209,7 +209,7 @@ service cloud.firestore {
 
     match /soldPackages/{soldPackageId} {
       allow get: if isValidId(soldPackageId) && isAuthorizedStaff();
-      allow list: if isAuthorizedStaff() && existing().customerMobileNo is string;
+      allow list: if isAuthorizedStaff();
       allow create: if isValidId(soldPackageId) &&
         isAuthorizedStaff() &&
         isValidSoldPackage(incoming()) &&
@@ -244,7 +244,7 @@ service cloud.firestore {
 
       match /services/{serviceId} {
         allow get: if isValidId(soldPackageId) && isValidId(serviceId) && isAuthorizedStaff();
-        allow list: if isValidId(soldPackageId) && isAuthorizedStaff() && existing().serviceName is string;
+        allow list: if isValidId(soldPackageId) && isAuthorizedStaff();
         allow create: if isValidId(soldPackageId) &&
           isValidId(serviceId) &&
           isAuthorizedStaff() &&

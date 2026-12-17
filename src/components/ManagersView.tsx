@@ -88,9 +88,16 @@ export const ManagersView: React.FC<ManagersViewProps> = ({
       });
       setIsAddModalOpen(false);
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to save manager account.'
-      );
+      let msg = 'Unable to save manager account.';
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          msg = parsed.error || err.message;
+        } catch {
+          msg = err.message;
+        }
+      }
+      setFormError(msg);
     } finally {
       setIsSaving(false);
     }
