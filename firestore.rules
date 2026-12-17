@@ -39,10 +39,17 @@ service cloud.firestore {
     }
 
     function isRegisteredManager() {
-      return isVerified() &&
+      return isSignedIn() &&
         request.auth.token.email is string &&
         request.auth.token.email.size() <= 160 &&
-        exists(/databases/$(database)/documents/managers/$(emailToKey(request.auth.token.email)));
+        exists(/databases/$(database)/documents/managers/$(emailToKey(request.auth.token.email))) &&
+        (
+          request.auth.token.email_verified == true ||
+          (
+            request.auth.token.firebase.sign_in_provider == 'password' &&
+            get(/databases/$(database)/documents/managers/$(emailToKey(request.auth.token.email))).data.authUid == request.auth.uid
+          )
+        );
     }
 
     function isAuthorizedStaff() {
@@ -72,12 +79,13 @@ service cloud.firestore {
     }
 
     function isValidManagerAccount(data) {
-      return data.keys().hasAll(['id', 'name', 'mobileNo', 'email', 'passcodeHash', 'createdAt', 'createdBy']) &&
-        data.keys().hasOnly(['id', 'name', 'mobileNo', 'email', 'passcodeHash', 'createdAt', 'createdBy']) &&
+      return data.keys().hasAll(['id', 'name', 'mobileNo', 'email', 'authUid', 'passcodeHash', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'name', 'mobileNo', 'email', 'authUid', 'passcodeHash', 'createdAt', 'createdBy']) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.mobileNo is string && data.mobileNo.size() == 10 && data.mobileNo.matches('^[0-9]{10}$') &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
         data.passcodeHash is string && data.passcodeHash.size() >= 1 && data.passcodeHash.size() <= 128 &&
         data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
@@ -167,8 +175,19 @@ service cloud.firestore {
     }
 
     match /managers/{managerId} {
-      allow get: if isValidId(managerId) && isVerified() && (
-        isOwner() || (request.auth.token.email is string && managerId == emailToKey(request.auth.token.email))
+      allow get: if isValidId(managerId) && isSignedIn() && (
+        isOwner() ||
+        (
+          request.auth.token.email is string &&
+          managerId == emailToKey(request.auth.token.email) &&
+          (
+            request.auth.token.email_verified == true ||
+            (
+              request.auth.token.firebase.sign_in_provider == 'password' &&
+              (resource == null || existing().authUid == request.auth.uid)
+            )
+          )
+        )
       );
       allow list: if isOwner() && existing().email is string;
       allow create: if isValidId(managerId) &&
@@ -183,7 +202,8 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
-        incoming().email == existing().email;
+        incoming().email == existing().email &&
+        incoming().authUid == existing().authUid;
       allow delete: if isValidId(managerId) && isOwner();
     }
 

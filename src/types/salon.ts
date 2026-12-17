@@ -20,6 +20,7 @@ export interface ManagerAccount {
   name: string;
   mobileNo: string;
   email: string;
+  authUid?: string;
   passcodeHash?: string;
   createdAt: string;
   createdBy?: string;

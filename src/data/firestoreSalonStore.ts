@@ -21,6 +21,7 @@ import {
   hashPasscode,
   OperationType,
   OWNER_EMAIL,
+  provisionManagerAuthAccount,
 } from '../firebase';
 import {
   Customer,
@@ -54,7 +55,7 @@ export interface StaffAccessResolution {
 
 export async function resolveStaffAccess(user: User): Promise<StaffAccessResolution> {
   const cleanEmail = (user.email ?? '').trim().toLowerCase();
-  if (!cleanEmail || !user.emailVerified) {
+  if (!cleanEmail) {
     return {
       isAuthorized: false,
       isOwner: false,
@@ -63,8 +64,7 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     };
   }
 
-  const isOwnerUser = cleanEmail === OWNER_EMAIL;
-  if (isOwnerUser) {
+  if (user.emailVerified && cleanEmail === OWNER_EMAIL) {
     return {
       isAuthorized: true,
       isOwner: true,
@@ -73,35 +73,40 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     };
   }
 
-  // Check if user is an admin in /admins/{uid}
-  const adminPath = `admins/${user.uid}`;
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      return {
-        isAuthorized: true,
-        isOwner: true,
-        isManager: true,
-        managerAccount: null,
-      };
+  if (user.emailVerified) {
+    const adminPath = `admins/${user.uid}`;
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      if (adminSnap.exists()) {
+        return {
+          isAuthorized: true,
+          isOwner: true,
+          isManager: true,
+          managerAccount: null,
+        };
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, adminPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, adminPath);
   }
 
-  // Check if user's verified email is registered in /managers/{emailKey}
+  const isPasswordProvider = user.providerData.some(
+    (p) => p.providerId === 'password'
+  );
   const managerKey = emailToManagerId(cleanEmail);
   const managerPath = `managers/${managerKey}`;
   try {
     const mgrSnap = await getDoc(doc(db, 'managers', managerKey));
     if (mgrSnap.exists()) {
       const data = mgrSnap.data() as ManagerAccount;
-      return {
-        isAuthorized: true,
-        isOwner: false,
-        isManager: true,
-        managerAccount: data,
-      };
+      if (user.emailVerified || (isPasswordProvider && data.authUid === user.uid)) {
+        return {
+          isAuthorized: true,
+          isOwner: false,
+          isManager: true,
+          managerAccount: data,
+        };
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, managerPath);
@@ -258,13 +263,19 @@ export async function createManagerInFirestore(payload: {
   const cleanEmail = payload.email.trim().toLowerCase();
   const managerId = emailToManagerId(cleanEmail);
   const path = `managers/${managerId}`;
+  const authUid = await provisionManagerAuthAccount(cleanEmail, payload.password);
   const passcodeHash = await hashPasscode(payload.password);
 
-  const docData: ManagerAccount & { passcodeHash: string; createdBy: string } = {
+  const docData: ManagerAccount & {
+    authUid: string;
+    passcodeHash: string;
+    createdBy: string;
+  } = {
     id: managerId,
     name: payload.name.trim(),
     mobileNo: normalizeMobile(payload.mobileNo),
     email: cleanEmail,
+    authUid,
     passcodeHash,
     createdAt: new Date().toISOString(),
     createdBy: uid,

@@ -93,6 +93,11 @@
           "minLength": 3,
           "maxLength": 160
         },
+        "authUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
         "passcodeHash": {
           "type": "string",
           "maxLength": 128
@@ -107,7 +112,7 @@
           "maxLength": 128
         }
       },
-      "required": ["id", "name", "mobileNo", "email", "passcodeHash", "createdAt", "createdBy"]
+      "required": ["id", "name", "mobileNo", "email", "authUid", "passcodeHash", "createdAt", "createdBy"]
     },
     "SoldPackage": {
       "title": "SoldPackage",

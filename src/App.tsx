@@ -54,7 +54,7 @@ export default function App() {
   const [isResolvingAccess, setIsResolvingAccess] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  const [preferredRole, setPreferredRole] = useState<UserRole>('owner');
+  const [preferredRole, setPreferredRole] = useState<UserRole>('manager');
   const [activeRole, setActiveRole] = useState<UserRole>('owner');
 
   const [db, setDb] = useState<SalonDatabaseState>(EMPTY_DB);

@@ -72,8 +72,8 @@ export const ManagersView: React.FC<ManagersViewProps> = ({
       setFormError('A manager with this Email ID already exists.');
       return;
     }
-    if (password.trim().length < 4) {
-      setFormError('Password must be at least 4 characters.');
+    if (password.trim().length < 6) {
+      setFormError('Password must be at least 6 characters.');
       return;
     }
 
@@ -288,7 +288,7 @@ export const ManagersView: React.FC<ManagersViewProps> = ({
                       setPassword(e.target.value);
                       if (formError) setFormError('');
                     }}
-                    placeholder="Enter password"
+                    placeholder="Minimum 6 characters"
                     className="w-full pl-3.5 pr-10 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
                   />
                   <button
