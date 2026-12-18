@@ -31,10 +31,26 @@ service cloud.firestore {
       return email.lower().replace('[^a-z0-9_\\-]', '_');
     }
 
+    function isRegisteredOwner() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() <= 160 &&
+        exists(/databases/$(database)/documents/owners/$(emailToKey(request.auth.token.email))) &&
+        (
+          request.auth.token.email_verified == true ||
+          (
+            request.auth.token.firebase.sign_in_provider == 'password' &&
+            get(/databases/$(database)/documents/owners/$(emailToKey(request.auth.token.email))).data.authUid == request.auth.uid
+          )
+        );
+    }
+
     function isOwner() {
-      return isVerified() && (
-        (request.auth.token.email is string && request.auth.token.email.lower() == 'vallapuneni6@gmail.com') ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isRegisteredOwner() || (
+        isVerified() && (
+          (request.auth.token.email is string && request.auth.token.email.lower() == 'vallapuneni6@gmail.com') ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        )
       );
     }
 
@@ -79,6 +95,19 @@ service cloud.firestore {
     }
 
     function isValidManagerAccount(data) {
+      return data.keys().hasAll(['id', 'name', 'mobileNo', 'email', 'authUid', 'passcodeHash', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'name', 'mobileNo', 'email', 'authUid', 'passcodeHash', 'createdAt', 'createdBy']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.mobileNo is string && data.mobileNo.size() == 10 && data.mobileNo.matches('^[0-9]{10}$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
+        data.passcodeHash is string && data.passcodeHash.size() >= 1 && data.passcodeHash.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidOwnerAccount(data) {
       return data.keys().hasAll(['id', 'name', 'mobileNo', 'email', 'authUid', 'passcodeHash', 'createdAt', 'createdBy']) &&
         data.keys().hasOnly(['id', 'name', 'mobileNo', 'email', 'authUid', 'passcodeHash', 'createdAt', 'createdBy']) &&
         isValidId(data.id) &&
@@ -217,6 +246,39 @@ service cloud.firestore {
         incoming().email == existing().email &&
         incoming().authUid == existing().authUid;
       allow delete: if isValidId(managerId) && isOwner();
+    }
+
+    match /owners/{ownerId} {
+      allow get: if isValidId(ownerId) && isSignedIn() && (
+        isOwner() ||
+        (
+          request.auth.token.email is string &&
+          ownerId == emailToKey(request.auth.token.email) &&
+          (
+            request.auth.token.email_verified == true ||
+            (
+              request.auth.token.firebase.sign_in_provider == 'password' &&
+              (resource == null || existing().authUid == request.auth.uid)
+            )
+          )
+        )
+      );
+      allow list: if isOwner();
+      allow create: if isValidId(ownerId) &&
+        isOwner() &&
+        isValidOwnerAccount(incoming()) &&
+        incoming().id == ownerId &&
+        incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(ownerId) &&
+        isOwner() &&
+        isValidOwnerAccount(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mobileNo', 'passcodeHash']) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().email == existing().email &&
+        incoming().authUid == existing().authUid;
+      allow delete: if isValidId(ownerId) && isOwner();
     }
 
     match /soldPackages/{soldPackageId} {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
@@ -10,12 +11,12 @@ import {
   Scissors,
 } from 'lucide-react';
 import {
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   User,
 } from 'firebase/auth';
-import { auth, FIREBASE_PROJECT_ID, googleProvider } from '../firebase';
+import { auth, FIREBASE_PROJECT_ID } from '../firebase';
 import { UserRole } from '../types/salon';
 
 interface LoginScreenProps {
@@ -33,36 +34,41 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 }) => {
   const [imageFailed, setImageFailed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSendingReset, setIsSendingReset] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [resetNotice, setResetNotice] = useState('');
 
-  // Manager Email & Password credential state
-  const [managerEmail, setManagerEmail] = useState('');
-  const [managerPassword, setManagerPassword] = useState('');
+  // Email & Password credential state (for both Managers & Owners)
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   const handleRoleSwitch = (nextRole: UserRole) => {
     onSelectPreferredRole(nextRole);
     setLocalError('');
+    setResetNotice('');
   };
 
-  const handleManagerLogin = async (e: React.FormEvent) => {
+  const handleEmailPasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
 
-    const cleanEmail = managerEmail.trim().toLowerCase();
+    const roleLabel = preferredRole === 'owner' ? 'owner' : 'manager';
+    const cleanEmail = emailInput.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setLocalError('Enter your registered manager Email ID.');
+      setLocalError(`Enter your registered ${roleLabel} Email ID.`);
       return;
     }
-    if (!managerPassword) {
-      setLocalError('Enter your manager password.');
+    if (!passwordInput) {
+      setLocalError(`Enter your ${roleLabel} password.`);
       return;
     }
 
     setIsSubmitting(true);
     setLocalError('');
+    setResetNotice('');
     try {
-      await signInWithEmailAndPassword(auth, cleanEmail, managerPassword);
+      await signInWithEmailAndPassword(auth, cleanEmail, passwordInput);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (
@@ -70,7 +76,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         code === 'auth/wrong-password' ||
         code === 'auth/user-not-found'
       ) {
-        setLocalError('Invalid manager Email ID or Password.');
+        setLocalError(
+          preferredRole === 'owner'
+            ? 'Invalid Email ID or Password. If you previously used Google sign-in, click "Set / Reset Password" to set an owner password.'
+            : 'Invalid manager Email ID or Password.'
+        );
       } else if (code === 'auth/operation-not-allowed') {
         setLocalError(
           `Email/Password sign-in must be enabled in Firebase Console (${FIREBASE_PROJECT_ID}) under Authentication > Sign-in method.`
@@ -87,30 +97,41 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     }
   };
 
-  const handleOwnerGoogleSignIn = async () => {
-    if (isSubmitting) return;
-    setIsSubmitting(true);
+  const handlePasswordReset = async () => {
+    if (isSendingReset || isSubmitting) return;
+    const cleanEmail = emailInput.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setLocalError('Enter your Email ID above first, then click Set / Reset Password.');
+      return;
+    }
+
+    setIsSendingReset(true);
     setLocalError('');
+    setResetNotice('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setResetNotice(
+        `Password setup/reset email sent to ${cleanEmail}. Check your inbox (and spam folder) to set a password, then sign in here.`
+      );
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user') {
-        setLocalError('Google sign-in popup was closed before completing.');
-      } else if (code === 'auth/popup-blocked') {
-        setLocalError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      if (code === 'auth/user-not-found') {
+        setLocalError('No Firebase account found for that Email ID.');
+      } else if (code === 'auth/invalid-email') {
+        setLocalError('Enter a valid Email ID.');
       } else {
         setLocalError(
-          err instanceof Error ? err.message : 'Unable to sign in with Google.'
+          err instanceof Error ? err.message : 'Unable to send password reset email.'
         );
       }
     } finally {
-      setIsSubmitting(false);
+      setIsSendingReset(false);
     }
   };
 
   const handleSignOutSwitch = async () => {
     setLocalError('');
+    setResetNotice('');
     await signOut(auth);
   };
 
@@ -155,7 +176,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               Fast customer lookup at the desk, complete package analytics for ownership.
             </h1>
             <p className="mt-3 text-sm text-slate-300 leading-relaxed">
-              Managers sign in with credentials created by the owner. Salon owners sign in securely with Google.
+              Owners and managers sign in directly with Email ID and Password credentials.
             </p>
           </div>
         </div>
@@ -172,7 +193,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               Sign in to Salon Package Manager
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              Select your role to continue.
+              Select your role and enter your credentials to continue.
             </p>
           </div>
 
@@ -184,7 +205,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <div className="text-sm text-amber-900 space-y-1">
                     <p className="font-semibold">Account Not Authorized</p>
                     <p className="text-xs leading-relaxed text-amber-800">
-                      Signed in as <span className="font-mono font-medium">{unauthorizedUser.email}</span>. Use an authorized Salon Owner Google account or Manager credentials created by the owner.
+                      Signed in as <span className="font-mono font-medium">{unauthorizedUser.email}</span>. Use an authorized Owner or Manager Email ID and Password.
                     </p>
                   </div>
                 </div>
@@ -231,8 +252,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </div>
                   <p className="mt-2 text-xs text-slate-500">
                     {preferredRole === 'manager'
-                      ? 'Enter the Email ID and Password created by the Salon Owner.'
-                      : 'Sign in with your Owner Google account for dashboard analytics and manager controls.'}
+                      ? 'Enter the Manager Email ID and Password created by a Salon Owner.'
+                      : 'Enter your Salon Owner Email ID and Password for analytics and team controls.'}
                   </p>
                 </div>
 
@@ -245,109 +266,115 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </div>
                 )}
 
-                {preferredRole === 'manager' ? (
-                  <form onSubmit={handleManagerLogin} className="space-y-4">
-                    <div>
-                      <label
-                        htmlFor="manager-email"
-                        className="block text-sm font-medium text-slate-700 mb-1.5"
-                      >
-                        Email ID
-                      </label>
-                      <div className="relative">
-                        <Mail
-                          className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                          aria-hidden="true"
-                        />
-                        <input
-                          id="manager-email"
-                          type="email"
-                          value={managerEmail}
-                          onChange={(e) => {
-                            setManagerEmail(e.target.value);
-                            if (localError) setLocalError('');
-                          }}
-                          autoComplete="email"
-                          placeholder="manager@naturals.salon"
-                          className="w-full pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
-                        />
-                      </div>
-                    </div>
+                {resetNotice && (
+                  <div
+                    role="status"
+                    className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{resetNotice}</span>
+                  </div>
+                )}
 
-                    <div>
+                <form onSubmit={handleEmailPasswordLogin} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="staff-email"
+                      className="block text-sm font-medium text-slate-700 mb-1.5"
+                    >
+                      Email ID
+                    </label>
+                    <div className="relative">
+                      <Mail
+                        className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="staff-email"
+                        type="email"
+                        value={emailInput}
+                        onChange={(e) => {
+                          setEmailInput(e.target.value);
+                          if (localError) setLocalError('');
+                          if (resetNotice) setResetNotice('');
+                        }}
+                        autoComplete="email"
+                        placeholder={
+                          preferredRole === 'owner'
+                            ? 'owner@naturals.salon'
+                            : 'manager@naturals.salon'
+                        }
+                        className="w-full pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
                       <label
-                        htmlFor="manager-password"
-                        className="block text-sm font-medium text-slate-700 mb-1.5"
+                        htmlFor="staff-password"
+                        className="block text-sm font-medium text-slate-700"
                       >
                         Password
                       </label>
-                      <div className="relative">
-                        <Lock
-                          className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                          aria-hidden="true"
-                        />
-                        <input
-                          id="manager-password"
-                          type={showPassword ? 'text' : 'password'}
-                          value={managerPassword}
-                          onChange={(e) => {
-                            setManagerPassword(e.target.value);
-                            if (localError) setLocalError('');
-                          }}
-                          autoComplete="current-password"
-                          placeholder="Enter password"
-                          className="w-full pl-10 pr-10 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md focus-visible:outline-2 focus-visible:outline-naturals-700"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="w-4 h-4" />
-                          ) : (
-                            <Eye className="w-4 h-4" />
-                          )}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={handlePasswordReset}
+                        disabled={isSendingReset || isSubmitting}
+                        className="text-xs font-medium text-naturals-700 hover:text-naturals-800 hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendingReset ? 'Sending...' : 'Set / Reset Password'}
+                      </button>
                     </div>
+                    <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="staff-password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          if (localError) setLocalError('');
+                        }}
+                        autoComplete="current-password"
+                        placeholder="Enter password"
+                        className="w-full pl-10 pr-10 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md focus-visible:outline-2 focus-visible:outline-naturals-700"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-naturals-700 hover:bg-naturals-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-naturals-700 cursor-pointer"
-                    >
-                      {isSubmitting && (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSubmitting ? 'Signing In...' : 'Sign In as Manager'}
-                      </span>
-                    </button>
-                  </form>
-                ) : (
                   <button
-                    type="button"
-                    onClick={handleOwnerGoogleSignIn}
+                    type="submit"
                     disabled={isSubmitting}
-                    className="w-full inline-flex items-center justify-center gap-3 py-3 px-4 bg-naturals-700 hover:bg-naturals-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-naturals-700 cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-naturals-700 hover:bg-naturals-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-naturals-700 cursor-pointer"
                   >
-                    {isSubmitting ? (
+                    {isSubmitting && (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#ffffff"
-                          d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
-                        />
-                      </svg>
                     )}
                     <span>
-                      {isSubmitting ? 'Signing in with Google...' : 'Sign in with Google'}
+                      {isSubmitting
+                        ? 'Signing In...'
+                        : preferredRole === 'owner'
+                        ? 'Sign In as Owner'
+                        : 'Sign In as Manager'}
                     </span>
                   </button>
-                )}
+                </form>
               </>
             )}
           </div>

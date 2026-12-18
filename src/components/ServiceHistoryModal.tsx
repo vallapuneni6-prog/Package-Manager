@@ -9,17 +9,19 @@ import {
   resolveStaffTag,
   sumServicesTotal,
 } from '../data/salonStore';
-import { ManagerAccount, SoldPackage, SoldServiceItem } from '../types/salon';
+import { ManagerAccount, OwnerAccount, SoldPackage, SoldServiceItem } from '../types/salon';
 
 interface ServiceHistoryModalProps {
   soldPackage: SoldPackage | null;
   managers?: ManagerAccount[];
+  owners?: OwnerAccount[];
   onClose: () => void;
 }
 
 export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
   soldPackage,
   managers = [],
+  owners = [],
   onClose,
 }) => {
   const [services, setServices] = useState<SoldServiceItem[]>([]);
@@ -72,11 +74,12 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
   const packageEnteredBy = resolveStaffTag(
     soldPackage.createdByName,
     soldPackage.createdBy,
-    managers
+    managers,
+    owners
   );
   const packageEditedBy =
     soldPackage.updatedBy || soldPackage.updatedByName
-      ? resolveStaffTag(soldPackage.updatedByName, soldPackage.updatedBy, managers)
+      ? resolveStaffTag(soldPackage.updatedByName, soldPackage.updatedBy, managers, owners)
       : '';
 
   return (
@@ -209,11 +212,12 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
                       const srvAdded = resolveStaffTag(
                         srv.createdByName,
                         srv.createdBy,
-                        managers
+                        managers,
+                        owners
                       );
                       const srvEdited =
                         srv.updatedBy || srv.updatedByName
-                          ? resolveStaffTag(srv.updatedByName, srv.updatedBy, managers)
+                          ? resolveStaffTag(srv.updatedByName, srv.updatedBy, managers, owners)
                           : '';
                       const showSrvEdited =
                         Boolean(srvEdited && srvEdited !== '—') &&

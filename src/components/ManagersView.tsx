@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Eye, EyeOff, Plus, Search, X } from 'lucide-react';
 import { formatDateShort, normalizeMobile } from '../data/salonStore';
-import { ManagerAccount } from '../types/salon';
+import { ManagerAccount, OwnerAccount } from '../types/salon';
 
 interface ManagersViewProps {
   managers: ManagerAccount[];
+  owners?: OwnerAccount[];
   onCreateManager: (payload: {
     name: string;
     mobileNo: string;
@@ -15,6 +16,7 @@ interface ManagersViewProps {
 
 export const ManagersView: React.FC<ManagersViewProps> = ({
   managers,
+  owners = [],
   onCreateManager,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -70,6 +72,10 @@ export const ManagersView: React.FC<ManagersViewProps> = ({
     }
     if (managers.some((m) => m.email.toLowerCase() === cleanEmail)) {
       setFormError('A manager with this Email ID already exists.');
+      return;
+    }
+    if (owners.some((o) => o.email.toLowerCase() === cleanEmail)) {
+      setFormError('This Email ID is already registered as an Owner.');
       return;
     }
     if (password.trim().length < 6) {

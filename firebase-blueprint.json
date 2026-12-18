@@ -114,6 +114,54 @@
       },
       "required": ["id", "name", "mobileNo", "email", "authUid", "passcodeHash", "createdAt", "createdBy"]
     },
+    "OwnerAccount": {
+      "title": "OwnerAccount",
+      "description": "Authorized salon owner account provisioned with Email/Password credentials.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mobileNo": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "authUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "passcodeHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "name", "mobileNo", "email", "authUid", "passcodeHash", "createdAt", "createdBy"]
+    },
     "SoldPackage": {
       "title": "SoldPackage",
       "description": "Customer-assigned salon package with cached usage totals for dashboard KPIs and active filtering.",
@@ -267,7 +315,11 @@
     },
     "/managers/{managerId}": {
       "schema": { "$ref": "#/entities/ManagerAccount" },
-      "description": "Salon manager accounts managed by the salon owner."
+      "description": "Salon manager accounts managed by the salon owners."
+    },
+    "/owners/{ownerId}": {
+      "schema": { "$ref": "#/entities/OwnerAccount" },
+      "description": "Additional salon owner accounts provisioned with Email/Password credentials."
     },
     "/soldPackages/{soldPackageId}": {
       "schema": { "$ref": "#/entities/SoldPackage" },

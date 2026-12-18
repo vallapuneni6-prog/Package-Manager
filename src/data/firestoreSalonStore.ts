@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -21,11 +22,12 @@ import {
   hashPasscode,
   OperationType,
   OWNER_EMAIL,
-  provisionManagerAuthAccount,
+  provisionEmailPasswordAccount,
 } from '../firebase';
 import {
   Customer,
   ManagerAccount,
+  OwnerAccount,
   PackageTemplate,
   SoldPackage,
   SoldServiceItem,
@@ -65,6 +67,7 @@ export interface StaffAccessResolution {
   isAuthorized: boolean;
   isOwner: boolean;
   isManager: boolean;
+  ownerAccount: OwnerAccount | null;
   managerAccount: ManagerAccount | null;
 }
 
@@ -75,19 +78,48 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
       isAuthorized: false,
       isOwner: false,
       isManager: false,
+      ownerAccount: null,
       managerAccount: null,
     };
   }
 
+  const isPasswordProvider = user.providerData.some(
+    (p) => p.providerId === 'password'
+  );
+  const accountKey = emailToManagerId(cleanEmail);
+
+  // 1. Check registered Owner accounts (/owners/{emailKey})
+  const ownerPath = `owners/${accountKey}`;
+  try {
+    const ownerSnap = await getDoc(doc(db, 'owners', accountKey));
+    if (ownerSnap.exists()) {
+      const data = ownerSnap.data() as OwnerAccount;
+      if (user.emailVerified || (isPasswordProvider && data.authUid === user.uid)) {
+        return {
+          isAuthorized: true,
+          isOwner: true,
+          isManager: true,
+          ownerAccount: data,
+          managerAccount: null,
+        };
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, ownerPath);
+  }
+
+  // 2. Bootstrapped primary owner email
   if (user.emailVerified && cleanEmail === OWNER_EMAIL) {
     return {
       isAuthorized: true,
       isOwner: true,
       isManager: true,
+      ownerAccount: null,
       managerAccount: null,
     };
   }
 
+  // 3. Legacy admins collection (verified users)
   if (user.emailVerified) {
     const adminPath = `admins/${user.uid}`;
     try {
@@ -97,6 +129,7 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
           isAuthorized: true,
           isOwner: true,
           isManager: true,
+          ownerAccount: null,
           managerAccount: null,
         };
       }
@@ -105,13 +138,10 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     }
   }
 
-  const isPasswordProvider = user.providerData.some(
-    (p) => p.providerId === 'password'
-  );
-  const managerKey = emailToManagerId(cleanEmail);
-  const managerPath = `managers/${managerKey}`;
+  // 4. Registered Manager accounts (/managers/{emailKey})
+  const managerPath = `managers/${accountKey}`;
   try {
-    const mgrSnap = await getDoc(doc(db, 'managers', managerKey));
+    const mgrSnap = await getDoc(doc(db, 'managers', accountKey));
     if (mgrSnap.exists()) {
       const data = mgrSnap.data() as ManagerAccount;
       if (user.emailVerified || (isPasswordProvider && data.authUid === user.uid)) {
@@ -119,6 +149,7 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
           isAuthorized: true,
           isOwner: false,
           isManager: true,
+          ownerAccount: null,
           managerAccount: data,
         };
       }
@@ -131,6 +162,7 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     isAuthorized: false,
     isOwner: false,
     isManager: false,
+    ownerAccount: null,
     managerAccount: null,
   };
 }
@@ -267,6 +299,39 @@ export function subscribeManagers(
   );
 }
 
+export function subscribeOwners(
+  onData: (items: OwnerAccount[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'owners';
+  const q = query(
+    collection(db, path),
+    orderBy('createdAt', 'desc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows = snapshot.docs.map((d) => ({
+        ...(d.data() as OwnerAccount),
+        id: d.id,
+      }));
+      onData(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
+    }
+  );
+}
+
 export async function fetchSoldPackageServices(
   soldPackageId: string
 ): Promise<SoldServiceItem[]> {
@@ -316,7 +381,7 @@ export async function createManagerInFirestore(payload: {
   const cleanEmail = payload.email.trim().toLowerCase();
   const managerId = emailToManagerId(cleanEmail);
   const path = `managers/${managerId}`;
-  const authUid = await provisionManagerAuthAccount(cleanEmail, payload.password);
+  const authUid = await provisionEmailPasswordAccount(cleanEmail, payload.password, 'manager');
   const passcodeHash = await hashPasscode(payload.password);
 
   const docData: ManagerAccount & {
@@ -339,6 +404,59 @@ export async function createManagerInFirestore(payload: {
     return docData;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createOwnerInFirestore(payload: {
+  name: string;
+  mobileNo: string;
+  email: string;
+  password: string;
+}): Promise<OwnerAccount> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const cleanEmail = payload.email.trim().toLowerCase();
+  const ownerId = emailToManagerId(cleanEmail);
+  const path = `owners/${ownerId}`;
+  const authUid = await provisionEmailPasswordAccount(cleanEmail, payload.password, 'owner');
+  const passcodeHash = await hashPasscode(payload.password);
+
+  const docData: OwnerAccount & {
+    authUid: string;
+    passcodeHash: string;
+    createdBy: string;
+  } = {
+    id: ownerId,
+    name: payload.name.trim(),
+    mobileNo: normalizeMobile(payload.mobileNo),
+    email: cleanEmail,
+    authUid,
+    passcodeHash,
+    createdAt: new Date().toISOString(),
+    createdBy: uid,
+  };
+
+  try {
+    await setDoc(doc(db, 'owners', ownerId), docData);
+    return docData;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteOwnerInFirestore(ownerId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+  const path = `owners/${ownerId}`;
+  try {
+    await deleteDoc(doc(db, 'owners', ownerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

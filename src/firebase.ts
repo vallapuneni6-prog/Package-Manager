@@ -1,7 +1,6 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
-  GoogleAuthProvider,
   getAuth,
   signOut,
 } from 'firebase/auth';
@@ -28,14 +27,13 @@ const app = getApps().some((a) => a.name === '[DEFAULT]')
 
 export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export async function provisionManagerAuthAccount(
+export async function provisionEmailPasswordAccount(
   email: string,
-  password: string
+  password: string,
+  accountType: 'owner' | 'manager' = 'manager'
 ): Promise<string> {
-  const secondaryName = 'managerProvisioner';
+  const secondaryName = 'staffProvisioner';
   const secondaryApp = getApps().some((a) => a.name === secondaryName)
     ? getApp(secondaryName)
     : initializeApp(firebaseConfig, secondaryName);
@@ -67,7 +65,7 @@ export async function provisionManagerAuthAccount(
     }
     throw error instanceof Error
       ? error
-      : new Error('Unable to provision manager login credentials.');
+      : new Error(`Unable to provision ${accountType} login credentials.`);
   }
 }
 

@@ -15,7 +15,7 @@ function extractReadableError(raw: string): string {
     const parsed = JSON.parse(raw) as { error?: string; operationType?: string; path?: string };
     if (parsed && parsed.error) {
       if (parsed.error.toLowerCase().includes('permission')) {
-        return `Database permission check failed while performing "${parsed.operationType ?? 'read'}" on "${parsed.path ?? 'collection'}". Please ensure your Google account is authorized or sign in again.`;
+        return `Database permission check failed while performing "${parsed.operationType ?? 'read'}" on "${parsed.path ?? 'collection'}". Please ensure your account is authorized or sign in again.`;
       }
       return parsed.error;
     }

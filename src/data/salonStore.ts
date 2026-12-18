@@ -146,14 +146,17 @@ export function getNextReceiptNo(soldPackages: SoldPackage[]): string {
 export function resolveStaffTag(
   explicitName: string | undefined,
   uid: string | undefined,
-  managers: { authUid?: string; name: string }[] = []
+  managers: { authUid?: string; name: string }[] = [],
+  owners: { authUid?: string; name: string }[] = []
 ): string {
   if (explicitName && explicitName.trim()) {
     return explicitName.trim();
   }
   if (uid) {
-    const matched = managers.find((m) => m.authUid === uid);
-    if (matched) return matched.name;
+    const matchedOwner = owners.find((o) => o.authUid === uid);
+    if (matchedOwner) return matchedOwner.name;
+    const matchedManager = managers.find((m) => m.authUid === uid);
+    if (matchedManager) return matchedManager.name;
     return 'Owner / Staff';
   }
   return '—';

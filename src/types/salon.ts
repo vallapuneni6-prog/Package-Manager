@@ -26,6 +26,17 @@ export interface ManagerAccount {
   createdBy?: string;
 }
 
+export interface OwnerAccount {
+  id: string;
+  name: string;
+  mobileNo: string;
+  email: string;
+  authUid?: string;
+  passcodeHash?: string;
+  createdAt: string;
+  createdBy?: string;
+}
+
 export interface SoldServiceItem {
   id: string;
   serviceName: string;
@@ -75,7 +86,8 @@ export interface SalonDatabaseState {
   packages: PackageTemplate[];
   customers: Customer[];
   managers: ManagerAccount[];
+  owners: OwnerAccount[];
   soldPackages: SoldPackage[];
 }
 
-export type OwnerSidebarTab = 'dashboard' | 'managers';
+export type OwnerSidebarTab = 'dashboard' | 'managers' | 'owners';

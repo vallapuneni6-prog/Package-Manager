@@ -6,6 +6,7 @@ import {
   LogOut,
   Menu,
   Scissors,
+  ShieldCheck,
   UserCog,
   X,
 } from 'lucide-react';
@@ -14,10 +15,13 @@ import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
 import { ManagersView } from './components/ManagersView';
 import { OwnerDashboardView } from './components/OwnerDashboardView';
+import { OwnersView } from './components/OwnersView';
 import { ServiceHistoryModal } from './components/ServiceHistoryModal';
 import { auth } from './firebase';
 import {
   createManagerInFirestore,
+  createOwnerInFirestore,
+  deleteOwnerInFirestore,
   deleteSoldPackageInFirestore,
   importSoldPackagesInFirestore,
   OwnerUpdateSoldPackageInput,
@@ -27,6 +31,7 @@ import {
   StaffAccessResolution,
   subscribeCustomers,
   subscribeManagers,
+  subscribeOwners,
   subscribePackages,
   subscribeSoldPackages,
   updateSoldPackageByOwnerInFirestore,
@@ -35,6 +40,7 @@ import {
 import { ImportedPackageInput } from './data/salonStore';
 import {
   ManagerSession,
+  OwnerAccount,
   OwnerSidebarTab,
   SalonDatabaseState,
   SoldPackage,
@@ -45,6 +51,7 @@ const EMPTY_DB: SalonDatabaseState = {
   packages: [],
   customers: [],
   managers: [],
+  owners: [],
   soldPackages: [],
 };
 
@@ -119,6 +126,7 @@ export default function App() {
           isAuthorized: false,
           isOwner: false,
           isManager: false,
+          ownerAccount: null,
           managerAccount: null,
         });
       })
@@ -166,12 +174,21 @@ export default function App() {
           setSyncError
         )
       : () => {};
+    const unsubOwn = isOwnerUser
+      ? subscribeOwners(
+          (owners) => {
+            setDb((prev) => ({ ...prev, owners }));
+          },
+          setSyncError
+        )
+      : () => {};
 
     return () => {
       unsubSold();
       unsubCust();
       unsubPkg();
       unsubMgr();
+      unsubOwn();
     };
   }, [isAuthorized, isOwnerUser]);
 
@@ -189,6 +206,7 @@ export default function App() {
   };
 
   const actorDisplayName =
+    staffAccess?.ownerAccount?.name ||
     staffAccess?.managerAccount?.name ||
     firebaseUser?.displayName ||
     (staffAccess?.isOwner ? 'Salon Owner' : 'Salon Manager');
@@ -228,6 +246,21 @@ export default function App() {
   }) => {
     const created = await createManagerInFirestore(payload);
     setToastMessage(`Added manager ${created.name} (${created.email}).`);
+  };
+
+  const handleCreateOwner = async (payload: {
+    name: string;
+    mobileNo: string;
+    email: string;
+    password: string;
+  }) => {
+    const created = await createOwnerInFirestore(payload);
+    setToastMessage(`Added owner ${created.name} (${created.email}).`);
+  };
+
+  const handleDeleteOwner = async (owner: OwnerAccount) => {
+    await deleteOwnerInFirestore(owner.id);
+    setToastMessage(`Removed owner access for ${owner.name} (${owner.email}).`);
   };
 
   const handleImportPackages = async (items: ImportedPackageInput[]) => {
@@ -348,6 +381,7 @@ export default function App() {
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'managers', label: 'Managers', icon: UserCog },
+    { id: 'owners', label: 'Owners', icon: ShieldCheck },
   ];
 
   const sidebarContent = (
@@ -461,7 +495,11 @@ export default function App() {
                 /
               </span>
               <h1 className="font-display font-semibold text-slate-900 truncate">
-                {activeTab === 'dashboard' ? 'Dashboard' : 'Managers'}
+                {activeTab === 'dashboard'
+                  ? 'Dashboard'
+                  : activeTab === 'managers'
+                  ? 'Managers'
+                  : 'Owners'}
               </h1>
             </div>
           </div>
@@ -500,16 +538,26 @@ export default function App() {
               soldPackages={db.soldPackages}
               customers={db.customers}
               managers={db.managers}
+              owners={db.owners}
               onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
               onImportPackages={handleImportPackages}
               onCreatePackage={handleOwnerCreatePackage}
               onUpdatePackage={handleOwnerUpdatePackage}
               onDeletePackage={handleOwnerDeletePackage}
             />
-          ) : (
+          ) : activeTab === 'managers' ? (
             <ManagersView
               managers={db.managers}
+              owners={db.owners}
               onCreateManager={handleCreateManager}
+            />
+          ) : (
+            <OwnersView
+              owners={db.owners}
+              managers={db.managers}
+              currentUserEmail={session.email}
+              onCreateOwner={handleCreateOwner}
+              onDeleteOwner={handleDeleteOwner}
             />
           )}
         </main>
@@ -519,6 +567,7 @@ export default function App() {
       <ServiceHistoryModal
         soldPackage={selectedHistoryPackage}
         managers={db.managers}
+        owners={db.owners}
         onClose={() => setSelectedHistoryPackage(null)}
       />
     </div>

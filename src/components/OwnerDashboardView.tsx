@@ -22,7 +22,7 @@ import {
   ImportedPackageInput,
   resolveStaffTag,
 } from '../data/salonStore';
-import { Customer, ManagerAccount, SoldPackage } from '../types/salon';
+import { Customer, ManagerAccount, OwnerAccount, SoldPackage } from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
 import { CustomerVisitCalendarModal } from './CustomerVisitCalendarModal';
 import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
@@ -34,6 +34,7 @@ interface OwnerDashboardViewProps {
   soldPackages: SoldPackage[];
   customers: Customer[];
   managers: ManagerAccount[];
+  owners?: OwnerAccount[];
   onOpenHistory: (soldPackage: SoldPackage) => void;
   onImportPackages: (items: ImportedPackageInput[]) => Promise<void>;
   onCreatePackage: (payload: {
@@ -73,6 +74,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   soldPackages,
   customers,
   managers,
+  owners = [],
   onOpenHistory,
   onImportPackages,
   onCreatePackage,
@@ -183,12 +185,14 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       const enteredLabel = resolveStaffTag(
         item.createdByName,
         item.createdBy,
-        managers
+        managers,
+        owners
       ).toLowerCase();
       const editedLabel = resolveStaffTag(
         item.updatedByName,
         item.updatedBy,
-        managers
+        managers,
+        owners
       ).toLowerCase();
       return (
         item.customerName.toLowerCase().includes(q) ||
@@ -205,7 +209,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       const timeB = new Date(b.assignedAt).getTime() || 0;
       return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
     });
-  }, [statusScopedPackages, searchQuery, selectedMonth, selectedYear, sortOrder, managers]);
+  }, [statusScopedPackages, searchQuery, selectedMonth, selectedYear, sortOrder, managers, owners]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' || selectedMonth !== 'all' || selectedYear !== 'all';
@@ -459,10 +463,11 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                   const enteredBy = resolveStaffTag(
                     item.createdByName,
                     item.createdBy,
-                    managers
+                    managers,
+                    owners
                   );
                   const editedBy = item.updatedBy || item.updatedByName
-                    ? resolveStaffTag(item.updatedByName, item.updatedBy, managers)
+                    ? resolveStaffTag(item.updatedByName, item.updatedBy, managers, owners)
                     : '';
                   const showEditedTag =
                     Boolean(editedBy && editedBy !== '—') &&
@@ -602,6 +607,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         customer={calendarCustomer}
         soldPackages={soldPackages}
         managers={managers}
+        owners={owners}
         onClose={() => setCalendarCustomer(null)}
       />
     </div>

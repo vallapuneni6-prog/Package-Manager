@@ -9,12 +9,13 @@ import {
   parseDateToYmd,
   resolveStaffTag,
 } from '../data/salonStore';
-import { ManagerAccount, SoldPackage, SoldServiceItem } from '../types/salon';
+import { ManagerAccount, OwnerAccount, SoldPackage, SoldServiceItem } from '../types/salon';
 
 interface CustomerVisitCalendarModalProps {
   customer: { mobileNo: string; customerName: string } | null;
   soldPackages: SoldPackage[];
   managers: ManagerAccount[];
+  owners?: OwnerAccount[];
   onClose: () => void;
 }
 
@@ -53,6 +54,7 @@ export const CustomerVisitCalendarModal: React.FC<CustomerVisitCalendarModalProp
   customer,
   soldPackages,
   managers,
+  owners = [],
   onClose,
 }) => {
   const [populatedPackages, setPopulatedPackages] = useState<SoldPackage[]>([]);
@@ -153,7 +155,7 @@ export const CustomerVisitCalendarModal: React.FC<CustomerVisitCalendarModalProp
             amount: pkg.packageValue,
             receiptNo: pkg.receiptNo,
             packageLabel: pkgLabel,
-            staffTag: resolveStaffTag(pkg.createdByName, pkg.createdBy, managers),
+            staffTag: resolveStaffTag(pkg.createdByName, pkg.createdBy, managers, owners),
           });
         }
 
@@ -169,11 +171,12 @@ export const CustomerVisitCalendarModal: React.FC<CustomerVisitCalendarModalProp
           const addedBy = resolveStaffTag(
             srv.createdByName,
             srv.createdBy,
-            managers
+            managers,
+            owners
           );
           const editedBy =
             srv.updatedBy || srv.updatedByName
-              ? resolveStaffTag(srv.updatedByName, srv.updatedBy, managers)
+              ? resolveStaffTag(srv.updatedByName, srv.updatedBy, managers, owners)
               : '';
           const staffTag =
             editedBy && editedBy !== '—' && editedBy !== addedBy
@@ -204,7 +207,7 @@ export const CustomerVisitCalendarModal: React.FC<CustomerVisitCalendarModalProp
         totalServiceSpend: spendSum,
         uniqueServiceDays: serviceDateSet.size,
       };
-    }, [populatedPackages, managers]);
+    }, [populatedPackages, managers, owners]);
 
   if (!customer) return null;
 
