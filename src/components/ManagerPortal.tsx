@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  History,
   LogOut,
   RotateCcw,
   Scissors,
@@ -21,6 +22,7 @@ import { ManagerSession, SalonDatabaseState, SoldPackage } from '../types/salon'
 import { downloadThermalInvoiceImage } from '../utils/thermalInvoicePdf';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
 import { ManagerAssignModal } from './ManagerAssignModal';
+import { ServiceHistoryModal } from './ServiceHistoryModal';
 
 interface ManagerPortalProps {
   session: ManagerSession;
@@ -82,6 +84,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+  const [historyPackage, setHistoryPackage] = useState<SoldPackage | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -92,7 +95,21 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
 
   const matchingPackages = useMemo(() => {
     if (!searchedMobile) return [];
-    return db.soldPackages.filter((sp) => sp.customerMobileNo === searchedMobile);
+    const matches = db.soldPackages.filter(
+      (sp) => sp.customerMobileNo === searchedMobile
+    );
+    return [...matches].sort((a, b) => {
+      const aActive =
+        a.serviceValue > 0 && a.serviceValue - getSoldPackageServicesUsed(a) > 0;
+      const bActive =
+        b.serviceValue > 0 && b.serviceValue - getSoldPackageServicesUsed(b) > 0;
+      if (aActive !== bActive) {
+        return aActive ? -1 : 1;
+      }
+      const timeA = new Date(a.assignedAt).getTime() || 0;
+      const timeB = new Date(b.assignedAt).getTime() || 0;
+      return timeB - timeA;
+    });
   }, [db.soldPackages, searchedMobile]);
 
   useEffect(() => {
@@ -263,6 +280,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
 
   const servicesUsed = activePackage ? getSoldPackageServicesUsed(activePackage) : 0;
   const balanceServices = activePackage ? activePackage.serviceValue - servicesUsed : 0;
+  const activeMatchesCount = useMemo(
+    () =>
+      matchingPackages.filter(
+        (p) => p.serviceValue > 0 && p.serviceValue - getSoldPackageServicesUsed(p) > 0
+      ).length,
+    [matchingPackages]
+  );
+  const closedMatchesCount = matchingPackages.length - activeMatchesCount;
 
   return (
     <div className="min-h-screen bg-[#faf8fc] flex flex-col print:bg-white">
@@ -538,49 +563,145 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </section>
         )}
 
-        {/* CASE 1: Mobile number is linked to a package (shown when not viewing post-update invoice) */}
-        {!invoiceSnapshot && searchedMobile && activePackage && (
-          <section
-            aria-label="Customer package details"
-            className="mt-6 bg-white border border-slate-200 rounded-xl overflow-hidden print:hidden"
-          >
-            <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
-              <div>
-                <p className="text-xs font-mono text-slate-500">
-                  Mobile {activePackage.customerMobileNo} · {activePackage.receiptNo}
-                </p>
-                <h2 className="font-display text-lg font-semibold text-slate-900 mt-0.5">
-                  {balanceServices > 0 ? 'Active Package Found' : 'Package Closed'}
-                </h2>
+        {/* CASE 1: Mobile number is linked to one or more packages (shown when not viewing post-update invoice) */}
+        {!invoiceSnapshot && searchedMobile && matchingPackages.length > 0 && activePackage && (
+          <div className="mt-6 space-y-6 print:hidden">
+            {/* All Packages Overview (Active + Closed) */}
+            <section
+              aria-label="All customer packages"
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+                <div>
+                  <p className="text-xs font-mono text-slate-500">
+                    Mobile {searchedMobile} · {matchingPackages[0].customerName}
+                  </p>
+                  <h2 className="font-display text-base font-semibold text-slate-900 mt-0.5 tabular-nums">
+                    All Packages ({matchingPackages.length}) — {activeMatchesCount} Active, {closedMatchesCount} Closed
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAssignModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Assign new package
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {matchingPackages.length > 1 && (
-                  <select
-                    value={activePackage.id}
-                    onChange={(e) => setSelectedSoldId(e.target.value)}
-                    aria-label="Select customer package"
-                    className="px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg"
-                  >
-                    {matchingPackages.map((mp) => (
-                      <option key={mp.id} value={mp.id}>
-                        {mp.receiptNo} — {formatPackagePayGetLabel(mp.packageValue, mp.serviceValue)}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {balanceServices <= 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-4 whitespace-nowrap">Receipt & Date</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Package</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Used</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Balance</th>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-sm">
+                    {matchingPackages.map((mp) => {
+                      const mpUsed = getSoldPackageServicesUsed(mp);
+                      const mpBalance = mp.serviceValue - mpUsed;
+                      const isMpActive = mp.serviceValue > 0 && mpBalance > 0;
+                      const isSelected = mp.id === activePackage.id;
+
+                      return (
+                        <tr
+                          key={mp.id}
+                          onClick={() => {
+                            setSelectedSoldId(mp.id);
+                            setUpdateError('');
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            isSelected
+                              ? 'bg-naturals-50/70'
+                              : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className="font-mono text-xs font-medium text-slate-900 block">
+                              {mp.receiptNo}
+                            </span>
+                            <span className="font-mono text-xs tabular-nums text-slate-500">
+                              {formatDateShort(mp.assignedAt)}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-slate-900 tabular-nums whitespace-nowrap">
+                            {formatPackagePayGetLabel(mp.packageValue, mp.serviceValue)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                            {formatCurrency(mpUsed)}
+                          </td>
+                          <td
+                            className={`py-3 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                              isMpActive
+                                ? 'text-naturals-700'
+                                : mpBalance === 0
+                                ? 'text-slate-600'
+                                : 'text-amber-700'
+                            }`}
+                          >
+                            {formatCurrency(mpBalance)}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`text-xs font-medium ${
+                                isMpActive ? 'text-emerald-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {isMpActive ? 'Active' : 'Closed'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHistoryPackage(mp);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                              History
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section
+              aria-label="Selected package details"
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
+                <div>
+                  <p className="text-xs font-mono text-slate-500">
+                    Selected · {activePackage.receiptNo} ({formatDateShort(activePackage.assignedAt)})
+                  </p>
+                  <h2 className="font-display text-lg font-semibold text-slate-900 mt-0.5">
+                    {balanceServices > 0 ? 'Active Package' : 'Package Closed'}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsAssignModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => setHistoryPackage(activePackage)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                    Assign new package
+                    <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                    Service History
                   </button>
-                )}
+                </div>
               </div>
-            </div>
 
             {/* 2x2 Package Summary matching attachment */}
             <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-5 border-b border-slate-200">
@@ -710,7 +831,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 </button>
               </div>
             </form>
-          </section>
+            </section>
+          </div>
         )}
 
         {/* CASE 2: Mobile number is NOT linked to any package */}
@@ -724,7 +846,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               No package linked to this mobile number
             </h2>
             <p className="text-sm text-slate-600 mt-1.5 max-w-md mx-auto">
-              This customer does not have an active package in the database. Assign a new package to get started.
+              This customer does not have any package in the database. Assign a new package to get started.
             </p>
             <div className="mt-6">
               <button
@@ -746,6 +868,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         customers={db.customers}
         onClose={() => setIsAssignModalOpen(false)}
         onAssignPackage={handleQuickAssignSubmit}
+      />
+
+      <ServiceHistoryModal
+        soldPackage={historyPackage}
+        onClose={() => setHistoryPackage(null)}
       />
     </div>
   );
