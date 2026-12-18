@@ -7,6 +7,7 @@ import {
 } from '../data/firestoreSalonStore';
 import {
   formatCurrency,
+  formatDateShort,
   getTodayDateInputValue,
   normalizeMobile,
   parseDateToYmd,
@@ -26,6 +27,8 @@ interface OwnerEditPackageModalProps {
 interface EditableServiceRow extends OwnerPackageServiceDraft {
   clientKey: string;
   priceInput: string;
+  createdByName?: string;
+  updatedByName?: string;
 }
 
 function formatSaveErrorMessage(err: unknown): string {
@@ -96,6 +99,8 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
             priceInclGst: srv.priceInclGst,
             priceInput: String(srv.priceInclGst),
             date: (srv.date ? parseDateToYmd(srv.date) : null) || defaultDate,
+            createdByName: srv.createdByName,
+            updatedByName: srv.updatedByName,
           }))
         );
       })
@@ -259,6 +264,16 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
             <p className="text-xs text-slate-500 mt-0.5">
               Update customer details, package Pay/Get value, and recorded service visits.
             </p>
+            {(soldPackage.createdByName || soldPackage.updatedByName) && (
+              <p className="text-[11px] text-slate-500 mt-1">
+                {soldPackage.createdByName && `Entered by: ${soldPackage.createdByName}`}
+                {soldPackage.createdByName && soldPackage.updatedByName ? ' · ' : ''}
+                {soldPackage.updatedByName &&
+                  `Last edited by: ${soldPackage.updatedByName}${
+                    soldPackage.updatedAt ? ` (${formatDateShort(soldPackage.updatedAt)})` : ''
+                  }`}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -569,6 +584,14 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
+                      {(srv.createdByName || srv.updatedByName) && (
+                        <div className="sm:col-span-12 text-[11px] text-slate-500 -mt-1">
+                          {srv.createdByName && `Entered by ${srv.createdByName}`}
+                          {srv.updatedByName && srv.updatedByName !== srv.createdByName
+                            ? ` · Edited by ${srv.updatedByName}`
+                            : ''}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

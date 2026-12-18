@@ -5,9 +5,7 @@ import {
   Loader2,
   LogOut,
   Menu,
-  RotateCcw,
   Scissors,
-  Store,
   UserCog,
   X,
 } from 'lucide-react';
@@ -190,6 +188,11 @@ export default function App() {
     setToastMessage('All package and customer data has been cleared from Firestore.');
   };
 
+  const actorDisplayName =
+    staffAccess?.managerAccount?.name ||
+    firebaseUser?.displayName ||
+    (staffAccess?.isOwner ? 'Salon Owner' : 'Salon Manager');
+
   const handleQuickAssignPackage = async (payload: {
     customerMobileNo: string;
     customerName: string;
@@ -198,7 +201,10 @@ export default function App() {
     servicesValue: number;
     date: string;
   }) => {
-    return quickAssignPackageInFirestore(db.soldPackages, payload);
+    return quickAssignPackageInFirestore(db.soldPackages, {
+      ...payload,
+      actorName: actorDisplayName,
+    });
   };
 
   const handleUpdatePackageService = async (
@@ -209,7 +215,8 @@ export default function App() {
     return updateSoldPackageServiceInFirestore(
       soldPackageId,
       newServicesAmount,
-      date
+      date,
+      actorDisplayName
     );
   };
 
@@ -229,7 +236,8 @@ export default function App() {
         db.customers,
         db.packages,
         db.soldPackages,
-        items
+        items,
+        actorDisplayName
       );
     setToastMessage(
       `Imported ${importedCount} packages (${activeCount} active, ${closedCount} closed saved).`
@@ -246,7 +254,10 @@ export default function App() {
   }) => {
     const { receiptNo } = await quickAssignPackageInFirestore(
       db.soldPackages,
-      payload
+      {
+        ...payload,
+        actorName: actorDisplayName,
+      }
     );
     setToastMessage(
       `Added package ${receiptNo} for ${payload.customerName}.`
@@ -257,7 +268,11 @@ export default function App() {
     soldPackageId: string,
     input: OwnerUpdateSoldPackageInput
   ) => {
-    await updateSoldPackageByOwnerInFirestore(soldPackageId, input);
+    await updateSoldPackageByOwnerInFirestore(
+      soldPackageId,
+      input,
+      actorDisplayName
+    );
     setToastMessage(
       `Updated package ${input.receiptNo} for ${input.customerName}.`
     );
@@ -303,10 +318,7 @@ export default function App() {
   const session: ManagerSession = {
     uid: firebaseUser.uid,
     email: firebaseUser.email ?? '',
-    name:
-      staffAccess.managerAccount?.name ||
-      firebaseUser.displayName ||
-      (staffAccess.isOwner ? 'Salon Owner' : 'Salon Manager'),
+    name: actorDisplayName,
     branch: 'Naturals · Madinaguda',
     role: staffAccess.isOwner ? activeRole : 'manager',
     isOwnerAccount: staffAccess.isOwner,
@@ -398,25 +410,6 @@ export default function App() {
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              setActiveRole('manager');
-              setIsMobileSidebarOpen(false);
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-naturals-200 hover:text-white hover:bg-naturals-900 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Manager Desk View</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleResetDemo}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-naturals-200 hover:text-white hover:bg-naturals-900 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Reset Data</span>
-          </button>
-          <button
-            type="button"
             onClick={handleLogout}
             className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-naturals-200 hover:text-white hover:bg-naturals-900 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
@@ -506,6 +499,7 @@ export default function App() {
             <OwnerDashboardView
               soldPackages={db.soldPackages}
               customers={db.customers}
+              managers={db.managers}
               onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
               onImportPackages={handleImportPackages}
               onCreatePackage={handleOwnerCreatePackage}
@@ -524,6 +518,7 @@ export default function App() {
       {/* Customer Service History Modal */}
       <ServiceHistoryModal
         soldPackage={selectedHistoryPackage}
+        managers={db.managers}
         onClose={() => setSelectedHistoryPackage(null)}
       />
     </div>

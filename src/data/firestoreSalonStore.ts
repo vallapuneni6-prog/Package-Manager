@@ -41,10 +41,24 @@ import {
 
 const SUBSCRIPTION_LIMIT = 500;
 const MAX_BATCH_OPS = 380;
+// Firestore limits get/exists/existsAfter calls to 20 per multi-document batch.
+// Keep each batch <= 14 existsAfter calls (2 per soldPackage + 1 per service) so
+// multi-row CSV/JSON imports never hit PERMISSION_DENIED from rule-check limits.
+const MAX_BATCH_ACCESS_CALLS = 14;
 
 function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function resolveActorName(actorName?: string): string {
+  const cleaned = (
+    actorName ||
+    auth.currentUser?.displayName ||
+    auth.currentUser?.email ||
+    'Staff'
+  ).trim();
+  return (cleaned || 'Staff').slice(0, 120);
 }
 
 export interface StaffAccessResolution {
@@ -337,6 +351,7 @@ export async function quickAssignPackageInFirestore(
     getAmount: number;
     servicesValue: number;
     date: string;
+    actorName?: string;
   }
 ): Promise<{ receiptNo: string; soldId: string }> {
   const uid = auth.currentUser?.uid;
@@ -344,6 +359,7 @@ export async function quickAssignPackageInFirestore(
     throw new Error('Authentication required.');
   }
 
+  const actorName = resolveActorName(payload.actorName);
   const normalizedMobile = normalizeMobile(payload.customerMobileNo);
   const customerId = normalizedMobile;
   const cleanName = payload.customerName.trim();
@@ -413,6 +429,10 @@ export async function quickAssignPackageInFirestore(
     servicesCount: hasInitialService ? 1 : 0,
     assignedAt,
     createdBy: uid,
+    createdByName: actorName,
+    updatedBy: uid,
+    updatedByName: actorName,
+    updatedAt: nowIso,
   });
 
   if (hasInitialService) {
@@ -425,6 +445,10 @@ export async function quickAssignPackageInFirestore(
       date: payload.date,
       createdAt: nowIso,
       createdBy: uid,
+      createdByName: actorName,
+      updatedBy: uid,
+      updatedByName: actorName,
+      updatedAt: nowIso,
     });
   }
 
@@ -439,13 +463,15 @@ export async function quickAssignPackageInFirestore(
 export async function updateSoldPackageServiceInFirestore(
   soldPackageId: string,
   newServicesAmount: number,
-  date: string
+  date: string,
+  actorNameInput?: string
 ): Promise<{ previousBalance: number; nextUsed: number; nextBalance: number }> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error('Authentication required.');
   }
 
+  const actorName = resolveActorName(actorNameInput);
   const soldRef = doc(db, 'soldPackages', soldPackageId);
   const srvId = makeId('srv');
   const srvRef = doc(db, 'soldPackages', soldPackageId, 'services', srvId);
@@ -470,6 +496,9 @@ export async function updateSoldPackageServiceInFirestore(
       transaction.update(soldRef, {
         servicesUsedTotal: nextUsed,
         servicesCount: currentCount + 1,
+        updatedBy: uid,
+        updatedByName: actorName,
+        updatedAt: nowIso,
       });
 
       transaction.set(srvRef, {
@@ -479,6 +508,10 @@ export async function updateSoldPackageServiceInFirestore(
         date,
         createdAt: nowIso,
         createdBy: uid,
+        createdByName: actorName,
+        updatedBy: uid,
+        updatedByName: actorName,
+        updatedAt: nowIso,
       });
 
       return { previousBalance, nextUsed, nextBalance };
@@ -492,12 +525,14 @@ export async function importSoldPackagesInFirestore(
   existingCustomers: Customer[],
   existingPackages: PackageTemplate[],
   existingSoldPackages: SoldPackage[],
-  items: ImportedPackageInput[]
+  items: ImportedPackageInput[],
+  actorNameInput?: string
 ): Promise<{ importedCount: number; activeCount: number; closedCount: number }> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error('Authentication required.');
   }
+  const actorName = resolveActorName(actorNameInput);
 
   const customerMap = new Map<string, Customer>();
   for (const c of existingCustomers) {
@@ -586,12 +621,24 @@ export async function importSoldPackagesInFirestore(
 
   let batch: WriteBatch = writeBatch(db);
   let opCount = 0;
+  let accessCount = 0;
 
-  const commitBatchIfNeeded = async (neededOps: number) => {
-    if (opCount > 0 && opCount + neededOps > MAX_BATCH_OPS) {
+  const commitCurrentBatch = async () => {
+    if (opCount > 0) {
       await batch.commit();
       batch = writeBatch(db);
       opCount = 0;
+      accessCount = 0;
+    }
+  };
+
+  const commitBatchIfNeeded = async (neededOps: number, neededAccessCalls: number) => {
+    if (
+      opCount > 0 &&
+      (opCount + neededOps > MAX_BATCH_OPS ||
+        accessCount + neededAccessCalls > MAX_BATCH_ACCESS_CALLS)
+    ) {
+      await commitCurrentBatch();
     }
   };
 
@@ -621,14 +668,26 @@ export async function importSoldPackagesInFirestore(
         ? await fetchSoldPackageServices(existingSold.id)
         : [];
       const needsCustomerWrite = !writtenCustomerMobiles.has(cleanMobile);
-      const opsNeeded =
+      const baseOpsNeeded =
         (needsCustomerWrite ? 1 : 0) +
         (!packageMap.has(pkgId) ? 1 : 0) +
         1 + // soldPackage
-        existingServicesDocs.length +
-        item.services.length;
+        existingServicesDocs.length;
 
-      await commitBatchIfNeeded(opsNeeded);
+      // soldPackages write triggers 2 existsAfter calls (customers + packages);
+      // each created service doc triggers 1 existsAfter call (soldPackages).
+      const canIncludeServicesInSameBatch =
+        2 + item.services.length <= MAX_BATCH_ACCESS_CALLS &&
+        baseOpsNeeded + item.services.length <= MAX_BATCH_OPS;
+
+      const opsNeeded = canIncludeServicesInSameBatch
+        ? baseOpsNeeded + item.services.length
+        : baseOpsNeeded;
+      const accessNeeded = canIncludeServicesInSameBatch
+        ? 2 + item.services.length
+        : 2;
+
+      await commitBatchIfNeeded(opsNeeded, accessNeeded);
 
       const finalCustomerName =
         latestCustomerNameByMobile.get(cleanMobile) || cleanName;
@@ -647,7 +706,11 @@ export async function importSoldPackagesInFirestore(
           writtenCustomerMobiles.add(cleanMobile);
           opCount += 1;
         }
-      } else if (!writtenCustomerMobiles.has(cleanMobile) && finalCustomerName && finalCustomerName !== customer.name) {
+      } else if (
+        !writtenCustomerMobiles.has(cleanMobile) &&
+        finalCustomerName &&
+        finalCustomerName !== customer.name
+      ) {
         customer = { ...customer, name: finalCustomerName };
         customerMap.set(cleanMobile, customer);
         batch.update(doc(db, 'customers', cleanMobile), { name: finalCustomerName });
@@ -687,8 +750,12 @@ export async function importSoldPackagesInFirestore(
           servicesUsedTotal: used,
           servicesCount: item.services.length,
           assignedAt: item.assignedAt,
+          updatedBy: uid,
+          updatedByName: actorName,
+          updatedAt: nowIso,
         });
         opCount += 1;
+        accessCount += 2;
       } else {
         const createdSold = {
           id: soldId,
@@ -703,6 +770,10 @@ export async function importSoldPackagesInFirestore(
           servicesCount: item.services.length,
           assignedAt: item.assignedAt,
           createdBy: uid,
+          createdByName: actorName,
+          updatedBy: uid,
+          updatedByName: actorName,
+          updatedAt: nowIso,
         };
         allKnownSold.push({ ...createdSold, services: [] });
         soldByReceiptMobile.set(
@@ -711,25 +782,53 @@ export async function importSoldPackagesInFirestore(
         );
         batch.set(doc(db, 'soldPackages', soldId), createdSold);
         opCount += 1;
+        accessCount += 2;
       }
 
-      item.services.forEach((srv, sIdx) => {
-        const srvId = `srv_imp_${baseTime}_${index}_${sIdx}`;
-        batch.set(doc(db, 'soldPackages', soldId, 'services', srvId), {
-          id: srvId,
-          serviceName: (srv.serviceName || 'Service Visit').slice(0, 200),
-          priceInclGst: srv.priceInclGst,
-          date: (srv.date ?? '').slice(0, 20),
-          createdAt: new Date(baseTime + sIdx).toISOString(),
-          createdBy: uid,
+      if (canIncludeServicesInSameBatch) {
+        item.services.forEach((srv, sIdx) => {
+          const srvId = `srv_imp_${baseTime}_${index}_${sIdx}`;
+          batch.set(doc(db, 'soldPackages', soldId, 'services', srvId), {
+            id: srvId,
+            serviceName: (srv.serviceName || 'Service Visit').slice(0, 200),
+            priceInclGst: srv.priceInclGst,
+            date: (srv.date ?? '').slice(0, 20),
+            createdAt: new Date(baseTime + sIdx).toISOString(),
+            createdBy: uid,
+            createdByName: actorName,
+            updatedBy: uid,
+            updatedByName: actorName,
+            updatedAt: nowIso,
+          });
+          opCount += 1;
+          accessCount += 1;
         });
-        opCount += 1;
-      });
+      } else {
+        // Commit soldPackage first so subsequent service chunks satisfy existsAfter(soldPackages/{soldId})
+        await commitCurrentBatch();
+        for (let sIdx = 0; sIdx < item.services.length; sIdx += 1) {
+          await commitBatchIfNeeded(1, 1);
+          const srv = item.services[sIdx];
+          const srvId = `srv_imp_${baseTime}_${index}_${sIdx}`;
+          batch.set(doc(db, 'soldPackages', soldId, 'services', srvId), {
+            id: srvId,
+            serviceName: (srv.serviceName || 'Service Visit').slice(0, 200),
+            priceInclGst: srv.priceInclGst,
+            date: (srv.date ?? '').slice(0, 20),
+            createdAt: new Date(baseTime + sIdx).toISOString(),
+            createdBy: uid,
+            createdByName: actorName,
+            updatedBy: uid,
+            updatedByName: actorName,
+            updatedAt: nowIso,
+          });
+          opCount += 1;
+          accessCount += 1;
+        }
+      }
     }
 
-    if (opCount > 0) {
-      await batch.commit();
-    }
+    await commitCurrentBatch();
 
     return {
       importedCount: dedupedItems.length,
@@ -806,13 +905,15 @@ export interface OwnerUpdateSoldPackageInput {
 
 export async function updateSoldPackageByOwnerInFirestore(
   soldPackageId: string,
-  input: OwnerUpdateSoldPackageInput
+  input: OwnerUpdateSoldPackageInput,
+  actorNameInput?: string
 ): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error('Authentication required.');
   }
 
+  const actorName = resolveActorName(actorNameInput);
   const soldPath = `soldPackages/${soldPackageId}`;
   const soldRef = doc(db, 'soldPackages', soldPackageId);
   const cleanMobile = normalizeMobile(input.customerMobileNo);
@@ -920,6 +1021,9 @@ export async function updateSoldPackageByOwnerInFirestore(
           serviceName: srv.serviceName,
           priceInclGst: srv.priceInclGst,
           date: srv.date,
+          updatedBy: uid,
+          updatedByName: actorName,
+          updatedAt: nowIso,
         });
       }
     } else {
@@ -931,6 +1035,10 @@ export async function updateSoldPackageByOwnerInFirestore(
         date: srv.date,
         createdAt: new Date(baseTime + idx).toISOString(),
         createdBy: uid,
+        createdByName: actorName,
+        updatedBy: uid,
+        updatedByName: actorName,
+        updatedAt: nowIso,
       });
     }
   });
@@ -952,6 +1060,9 @@ export async function updateSoldPackageByOwnerInFirestore(
     servicesUsedTotal,
     servicesCount,
     assignedAt,
+    updatedBy: uid,
+    updatedByName: actorName,
+    updatedAt: nowIso,
   });
 
   try {

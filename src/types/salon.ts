@@ -33,6 +33,10 @@ export interface SoldServiceItem {
   date?: string;
   createdAt?: string;
   createdBy?: string;
+  createdByName?: string;
+  updatedBy?: string;
+  updatedByName?: string;
+  updatedAt?: string;
 }
 
 export interface SoldPackage {
@@ -49,6 +53,10 @@ export interface SoldPackage {
   services: SoldServiceItem[];
   assignedAt: string;
   createdBy?: string;
+  createdByName?: string;
+  updatedBy?: string;
+  updatedByName?: string;
+  updatedAt?: string;
 }
 
 export type UserRole = 'manager' | 'owner';

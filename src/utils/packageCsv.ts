@@ -148,6 +148,8 @@ export function exportPackagesToCsv(soldPackages: SoldPackage[]): void {
     'Balance Service Value',
     'Status',
     'Date',
+    'Entered By',
+    'Last Edited By',
     'Service History',
   ];
 
@@ -176,6 +178,8 @@ export function exportPackagesToCsv(soldPackages: SoldPackage[]): void {
       balance,
       status,
       formatDateShort(item.assignedAt),
+      item.createdByName || '',
+      item.updatedByName || '',
       serializeServiceHistory(item.services, item.assignedAt),
     ];
 

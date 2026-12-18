@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  CalendarDays,
   Download,
   History,
   Pencil,
@@ -19,9 +20,11 @@ import {
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
   ImportedPackageInput,
+  resolveStaffTag,
 } from '../data/salonStore';
-import { Customer, SoldPackage } from '../types/salon';
+import { Customer, ManagerAccount, SoldPackage } from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
+import { CustomerVisitCalendarModal } from './CustomerVisitCalendarModal';
 import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
 import { ImportPackagesModal } from './ImportPackagesModal';
 import { ManagerAssignModal } from './ManagerAssignModal';
@@ -30,6 +33,7 @@ import { OwnerEditPackageModal } from './OwnerEditPackageModal';
 interface OwnerDashboardViewProps {
   soldPackages: SoldPackage[];
   customers: Customer[];
+  managers: ManagerAccount[];
   onOpenHistory: (soldPackage: SoldPackage) => void;
   onImportPackages: (items: ImportedPackageInput[]) => Promise<void>;
   onCreatePackage: (payload: {
@@ -68,6 +72,7 @@ type PackageStatusFilter = 'active' | 'closed' | 'all';
 export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   soldPackages,
   customers,
+  managers,
   onOpenHistory,
   onImportPackages,
   onCreatePackage,
@@ -83,6 +88,10 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);
   const [deletingPackage, setDeletingPackage] = useState<SoldPackage | null>(null);
+  const [calendarCustomer, setCalendarCustomer] = useState<{
+    mobileNo: string;
+    customerName: string;
+  } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExportCsv = async () => {
@@ -171,11 +180,23 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         item.packageValue,
         item.serviceValue
       ).toLowerCase();
+      const enteredLabel = resolveStaffTag(
+        item.createdByName,
+        item.createdBy,
+        managers
+      ).toLowerCase();
+      const editedLabel = resolveStaffTag(
+        item.updatedByName,
+        item.updatedBy,
+        managers
+      ).toLowerCase();
       return (
         item.customerName.toLowerCase().includes(q) ||
         item.customerMobileNo.includes(q) ||
         pkgLabel.includes(q) ||
-        item.receiptNo.toLowerCase().includes(q)
+        item.receiptNo.toLowerCase().includes(q) ||
+        enteredLabel.includes(q) ||
+        editedLabel.includes(q)
       );
     });
 
@@ -184,7 +205,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       const timeB = new Date(b.assignedAt).getTime() || 0;
       return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
     });
-  }, [statusScopedPackages, searchQuery, selectedMonth, selectedYear, sortOrder]);
+  }, [statusScopedPackages, searchQuery, selectedMonth, selectedYear, sortOrder, managers]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' || selectedMonth !== 'all' || selectedYear !== 'all';
@@ -244,7 +265,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by customer name, mobile no, receipt, or package"
+            placeholder="Search by customer, mobile, receipt, package, or manager"
             aria-label="Search customer packages"
             className="w-full pl-10 pr-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
           />
@@ -426,6 +447,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                   <th className="py-3 px-5 text-right whitespace-nowrap">
                     Balance Service Value
                   </th>
+                  <th className="py-3 px-5 whitespace-nowrap">Entered / Edited By</th>
                   <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
@@ -434,6 +456,17 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                   const used = getSoldPackageServicesUsed(item);
                   const balance = item.serviceValue - used;
                   const isClosed = item.serviceValue <= 0 || balance <= 0;
+                  const enteredBy = resolveStaffTag(
+                    item.createdByName,
+                    item.createdBy,
+                    managers
+                  );
+                  const editedBy = item.updatedBy || item.updatedByName
+                    ? resolveStaffTag(item.updatedByName, item.updatedBy, managers)
+                    : '';
+                  const showEditedTag =
+                    Boolean(editedBy && editedBy !== '—') &&
+                    (editedBy !== enteredBy || Boolean(item.updatedAt));
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
@@ -445,8 +478,22 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                           {item.receiptNo}
                         </span>
                       </td>
-                      <td className="py-3.5 px-5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                        {item.customerMobileNo}
+                      <td className="py-3.5 px-5 font-mono tabular-nums whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCalendarCustomer({
+                              mobileNo: item.customerMobileNo,
+                              customerName: item.customerName,
+                            })
+                          }
+                          title="View customer visit calendar"
+                          aria-label={`View visit calendar for ${item.customerName} (${item.customerMobileNo})`}
+                          className="inline-flex items-center gap-1.5 text-naturals-700 hover:text-naturals-900 hover:underline font-medium cursor-pointer"
+                        >
+                          <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{item.customerMobileNo}</span>
+                        </button>
                       </td>
                       <td className="py-3.5 px-5 whitespace-nowrap">
                         <span className="text-slate-800 tabular-nums">
@@ -473,6 +520,19 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                             Closed
                           </span>
                         )}
+                      </td>
+                      <td className="py-3.5 px-5 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
+                            Added: {enteredBy}
+                          </span>
+                          {showEditedTag && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-naturals-50 border border-naturals-200 text-[11px] font-medium text-naturals-800">
+                              Edited: {editedBy}
+                              {item.updatedAt ? ` · ${formatDateShort(item.updatedAt)}` : ''}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
@@ -536,6 +596,13 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         soldPackage={deletingPackage}
         onClose={() => setDeletingPackage(null)}
         onConfirmDelete={onDeletePackage}
+      />
+
+      <CustomerVisitCalendarModal
+        customer={calendarCustomer}
+        soldPackages={soldPackages}
+        managers={managers}
+        onClose={() => setCalendarCustomer(null)}
       />
     </div>
   );

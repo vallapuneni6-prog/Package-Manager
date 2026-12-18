@@ -75,6 +75,10 @@ export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
           msg = err.message;
         }
       }
+      if (/insufficient permissions|permission[-_]denied/i.test(msg)) {
+        msg =
+          'Missing or insufficient Firestore permissions. Please publish the latest firestore.rules in your Firebase Console (Firestore > Rules) for database ai-studio-salonpackagemana-716c5f22-def2-4ed8-b71a-c09fae7541d0 and try again.';
+      }
       setFileError(msg);
     } finally {
       setIsImporting(false);

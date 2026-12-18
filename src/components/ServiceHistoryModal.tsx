@@ -6,17 +6,20 @@ import {
   formatDateShort,
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
+  resolveStaffTag,
   sumServicesTotal,
 } from '../data/salonStore';
-import { SoldPackage, SoldServiceItem } from '../types/salon';
+import { ManagerAccount, SoldPackage, SoldServiceItem } from '../types/salon';
 
 interface ServiceHistoryModalProps {
   soldPackage: SoldPackage | null;
+  managers?: ManagerAccount[];
   onClose: () => void;
 }
 
 export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
   soldPackage,
+  managers = [],
   onClose,
 }) => {
   const [services, setServices] = useState<SoldServiceItem[]>([]);
@@ -66,6 +69,15 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
       ? sumServicesTotal(services)
       : getSoldPackageServicesUsed(soldPackage);
   const balance = soldPackage.serviceValue - servicesUsed;
+  const packageEnteredBy = resolveStaffTag(
+    soldPackage.createdByName,
+    soldPackage.createdBy,
+    managers
+  );
+  const packageEditedBy =
+    soldPackage.updatedBy || soldPackage.updatedByName
+      ? resolveStaffTag(soldPackage.updatedByName, soldPackage.updatedBy, managers)
+      : '';
 
   return (
     <div
@@ -98,47 +110,63 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
         </div>
 
         <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-5 border-b border-slate-200">
-            <div>
-              <p className="text-xs text-slate-500">Package Name</p>
-              <p className="text-sm font-semibold text-slate-900 tabular-nums mt-1">
-                {formatPackagePayGetLabel(
-                  soldPackage.packageValue,
-                  soldPackage.serviceValue
-                )}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500">Assigned Date</p>
-              <p className="text-sm font-mono tabular-nums text-slate-900 mt-1">
-                {formatDateShort(soldPackage.assignedAt)}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500">Services Value Used</p>
-              <p className="text-sm font-mono font-semibold tabular-nums text-slate-900 mt-1">
-                {formatCurrency(servicesUsed)}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-500">Balance Service Value</p>
-              <p
-                className={`text-sm font-mono font-semibold tabular-nums mt-1 ${
-                  balance > 0
-                    ? 'text-naturals-700'
-                    : balance === 0
-                    ? 'text-slate-600'
-                    : 'text-amber-700'
-                }`}
-              >
-                {formatCurrency(balance)}
-              </p>
-              {balance <= 0 && (
-                <p className="text-[11px] font-medium text-slate-500 mt-0.5">
-                  {balance < 0
-                    ? `Package Closed · Extra ${formatCurrency(Math.abs(balance))}`
-                    : 'Package Closed'}
+          <div className="space-y-4 pb-5 border-b border-slate-200">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div>
+                <p className="text-xs text-slate-500">Package Name</p>
+                <p className="text-sm font-semibold text-slate-900 tabular-nums mt-1">
+                  {formatPackagePayGetLabel(
+                    soldPackage.packageValue,
+                    soldPackage.serviceValue
+                  )}
                 </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Assigned Date</p>
+                <p className="text-sm font-mono tabular-nums text-slate-900 mt-1">
+                  {formatDateShort(soldPackage.assignedAt)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Services Value Used</p>
+                <p className="text-sm font-mono font-semibold tabular-nums text-slate-900 mt-1">
+                  {formatCurrency(servicesUsed)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Balance Service Value</p>
+                <p
+                  className={`text-sm font-mono font-semibold tabular-nums mt-1 ${
+                    balance > 0
+                      ? 'text-naturals-700'
+                      : balance === 0
+                      ? 'text-slate-600'
+                      : 'text-amber-700'
+                  }`}
+                >
+                  {formatCurrency(balance)}
+                </p>
+                {balance <= 0 && (
+                  <p className="text-[11px] font-medium text-slate-500 mt-0.5">
+                    {balance < 0
+                      ? `Package Closed · Extra ${formatCurrency(Math.abs(balance))}`
+                      : 'Package Closed'}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-medium text-slate-700">
+                Entered by: {packageEnteredBy}
+              </span>
+              {packageEditedBy && packageEditedBy !== '—' && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded bg-naturals-50 border border-naturals-200 font-medium text-naturals-800">
+                  Last edited by: {packageEditedBy}
+                  {soldPackage.updatedAt
+                    ? ` · ${formatDateShort(soldPackage.updatedAt)}`
+                    : ''}
+                </span>
               )}
             </div>
           </div>
@@ -172,27 +200,53 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
                     <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
                       <th className="py-2.5 px-4">Date</th>
                       <th className="py-2.5 px-4">Service Entry</th>
+                      <th className="py-2.5 px-4">Entered / Edited By</th>
                       <th className="py-2.5 px-4 text-right">Amount</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 text-sm">
-                    {services.map((srv) => (
-                      <tr key={srv.id}>
-                        <td className="py-2.5 px-4 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
-                          {srv.date
-                            ? formatDateShort(`${srv.date}T12:00:00`)
-                            : formatDateShort(soldPackage.assignedAt)}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-900">{srv.serviceName}</td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
-                          {formatCurrency(srv.priceInclGst)}
-                        </td>
-                      </tr>
-                    ))}
+                    {services.map((srv) => {
+                      const srvAdded = resolveStaffTag(
+                        srv.createdByName,
+                        srv.createdBy,
+                        managers
+                      );
+                      const srvEdited =
+                        srv.updatedBy || srv.updatedByName
+                          ? resolveStaffTag(srv.updatedByName, srv.updatedBy, managers)
+                          : '';
+                      const showSrvEdited =
+                        Boolean(srvEdited && srvEdited !== '—') &&
+                        srvEdited !== srvAdded;
+
+                      return (
+                        <tr key={srv.id}>
+                          <td className="py-2.5 px-4 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
+                            {srv.date
+                              ? formatDateShort(`${srv.date}T12:00:00`)
+                              : formatDateShort(soldPackage.assignedAt)}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-900">{srv.serviceName}</td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
+                              {srvAdded}
+                            </span>
+                            {showSrvEdited && (
+                              <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-naturals-50 border border-naturals-200 text-[11px] font-medium text-naturals-800">
+                                Edited: {srvEdited}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
+                            {formatCurrency(srv.priceInclGst)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-50 border-t border-slate-200 text-xs font-mono tabular-nums">
-                      <td colSpan={2} className="py-2.5 px-4 font-sans font-medium text-slate-700">
+                      <td colSpan={3} className="py-2.5 px-4 font-sans font-medium text-slate-700">
                         Total Services Used
                       </td>
                       <td className="py-2.5 px-4 text-right font-semibold text-slate-900">

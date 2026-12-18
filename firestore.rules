@@ -33,7 +33,7 @@ service cloud.firestore {
 
     function isOwner() {
       return isVerified() && (
-        request.auth.token.email == 'vallapuneni6@gmail.com' ||
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'vallapuneni6@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -100,7 +100,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'receiptNo', 'customerId', 'customerMobileNo', 'customerName',
           'packageId', 'packageValue', 'serviceValue', 'servicesUsedTotal',
-          'servicesCount', 'assignedAt', 'createdBy'
+          'servicesCount', 'assignedAt', 'createdBy',
+          'createdByName', 'updatedBy', 'updatedByName', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.receiptNo is string && data.receiptNo.size() >= 1 && data.receiptNo.size() <= 40 &&
@@ -113,18 +114,29 @@ service cloud.firestore {
         data.servicesUsedTotal is number && data.servicesUsedTotal >= 0 &&
         data.servicesCount is number && data.servicesCount >= 0 &&
         data.assignedAt is string && data.assignedAt.size() >= 1 && data.assignedAt.size() <= 64 &&
-        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128)) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64));
     }
 
     function isValidSoldServiceItem(data) {
       return data.keys().hasAll(['id', 'serviceName', 'priceInclGst', 'date', 'createdAt', 'createdBy']) &&
-        data.keys().hasOnly(['id', 'serviceName', 'priceInclGst', 'date', 'createdAt', 'createdBy']) &&
+        data.keys().hasOnly([
+          'id', 'serviceName', 'priceInclGst', 'date', 'createdAt', 'createdBy',
+          'createdByName', 'updatedBy', 'updatedByName', 'updatedAt'
+        ]) &&
         isValidId(data.id) &&
         data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 200 &&
         data.priceInclGst is number && data.priceInclGst >= 0 &&
         data.date is string && data.date.size() <= 20 &&
         data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64 &&
-        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128)) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64));
     }
 
     // --- Collection Rules ---
@@ -222,13 +234,15 @@ service cloud.firestore {
         isValidSoldPackage(incoming()) &&
         incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
+        (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
         (
           (
             isOwner() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'receiptNo', 'customerId', 'customerMobileNo', 'customerName',
               'packageId', 'packageValue', 'serviceValue',
-              'servicesUsedTotal', 'servicesCount', 'assignedAt'
+              'servicesUsedTotal', 'servicesCount', 'assignedAt',
+              'updatedBy', 'updatedByName', 'updatedAt'
             ]) &&
             existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
             existsAfter(/databases/$(database)/documents/packages/$(incoming().packageId))
@@ -237,7 +251,10 @@ service cloud.firestore {
             incoming().customerId == existing().customerId &&
             incoming().customerMobileNo == existing().customerMobileNo &&
             incoming().receiptNo == existing().receiptNo &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['servicesUsedTotal', 'servicesCount']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'servicesUsedTotal', 'servicesCount',
+              'updatedBy', 'updatedByName', 'updatedAt'
+            ]) &&
             incoming().packageValue == existing().packageValue &&
             incoming().serviceValue == existing().serviceValue &&
             incoming().assignedAt == existing().assignedAt
@@ -259,7 +276,11 @@ service cloud.firestore {
           isValidId(serviceId) &&
           isOwner() &&
           isValidSoldServiceItem(incoming()) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['serviceName', 'priceInclGst', 'date']) &&
+          (!('updatedBy' in incoming()) || incoming().updatedBy == request.auth.uid) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'serviceName', 'priceInclGst', 'date',
+            'updatedBy', 'updatedByName', 'updatedAt'
+          ]) &&
           incoming().id == existing().id &&
           incoming().createdBy == existing().createdBy &&
           incoming().createdAt == existing().createdAt;

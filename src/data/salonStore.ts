@@ -142,3 +142,19 @@ export function getNextReceiptNo(soldPackages: SoldPackage[]): string {
   }
   return `SLN-${maxNum + 1}`;
 }
+
+export function resolveStaffTag(
+  explicitName: string | undefined,
+  uid: string | undefined,
+  managers: { authUid?: string; name: string }[] = []
+): string {
+  if (explicitName && explicitName.trim()) {
+    return explicitName.trim();
+  }
+  if (uid) {
+    const matched = managers.find((m) => m.authUid === uid);
+    if (matched) return matched.name;
+    return 'Owner / Staff';
+  }
+  return '—';
+}
