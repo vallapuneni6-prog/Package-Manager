@@ -1,6 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, Download, History, Search, Upload } from 'lucide-react';
-import { fetchSoldPackagesWithServices } from '../data/firestoreSalonStore';
+import {
+  ArrowUpDown,
+  Download,
+  History,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  fetchSoldPackagesWithServices,
+  OwnerUpdateSoldPackageInput,
+} from '../data/firestoreSalonStore';
 import {
   formatCurrency,
   formatDateShort,
@@ -8,14 +20,31 @@ import {
   getSoldPackageServicesUsed,
   ImportedPackageInput,
 } from '../data/salonStore';
-import { SoldPackage } from '../types/salon';
+import { Customer, SoldPackage } from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
+import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
 import { ImportPackagesModal } from './ImportPackagesModal';
+import { ManagerAssignModal } from './ManagerAssignModal';
+import { OwnerEditPackageModal } from './OwnerEditPackageModal';
 
 interface OwnerDashboardViewProps {
   soldPackages: SoldPackage[];
+  customers: Customer[];
   onOpenHistory: (soldPackage: SoldPackage) => void;
   onImportPackages: (items: ImportedPackageInput[]) => Promise<void>;
+  onCreatePackage: (payload: {
+    customerMobileNo: string;
+    customerName: string;
+    payAmount: number;
+    getAmount: number;
+    servicesValue: number;
+    date: string;
+  }) => Promise<void>;
+  onUpdatePackage: (
+    soldPackageId: string,
+    input: OwnerUpdateSoldPackageInput
+  ) => Promise<void>;
+  onDeletePackage: (soldPackageId: string) => Promise<void>;
 }
 
 const MONTH_OPTIONS = [
@@ -34,17 +63,26 @@ const MONTH_OPTIONS = [
 ];
 
 type DateSortOrder = 'newest' | 'oldest';
+type PackageStatusFilter = 'active' | 'closed' | 'all';
 
 export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   soldPackages,
+  customers,
   onOpenHistory,
   onImportPackages,
+  onCreatePackage,
+  onUpdatePackage,
+  onDeletePackage,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<PackageStatusFilter>('active');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<DateSortOrder>('newest');
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isAssignOpen, setIsAssignOpen] = useState(false);
+  const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);
+  const [deletingPackage, setDeletingPackage] = useState<SoldPackage | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExportCsv = async () => {
@@ -85,16 +123,18 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     };
   }, [soldPackages]);
 
-  const activePackages = useMemo(() => {
+  const statusScopedPackages = useMemo(() => {
+    if (statusFilter === 'all') return soldPackages;
     return soldPackages.filter((item) => {
       const used = getSoldPackageServicesUsed(item);
-      return item.serviceValue > 0 && item.serviceValue - used > 0;
+      const isActive = item.serviceValue > 0 && item.serviceValue - used > 0;
+      return statusFilter === 'active' ? isActive : !isActive;
     });
-  }, [soldPackages]);
+  }, [soldPackages, statusFilter]);
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>();
-    for (const item of activePackages) {
+    for (const item of statusScopedPackages) {
       const d = new Date(item.assignedAt);
       if (!Number.isNaN(d.getTime())) {
         yearSet.add(d.getFullYear());
@@ -104,12 +144,12 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       yearSet.add(new Date().getFullYear());
     }
     return Array.from(yearSet).sort((a, b) => b - a);
-  }, [activePackages]);
+  }, [statusScopedPackages]);
 
   const filteredAndSortedPackages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    const filtered = activePackages.filter((item) => {
+    const filtered = statusScopedPackages.filter((item) => {
       const assignedDate = new Date(item.assignedAt);
       const itemYear = Number.isNaN(assignedDate.getTime())
         ? null
@@ -144,7 +184,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       const timeB = new Date(b.assignedAt).getTime() || 0;
       return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
     });
-  }, [activePackages, searchQuery, selectedMonth, selectedYear, sortOrder]);
+  }, [statusScopedPackages, searchQuery, selectedMonth, selectedYear, sortOrder]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' || selectedMonth !== 'all' || selectedYear !== 'all';
@@ -154,6 +194,13 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     setSelectedMonth('all');
     setSelectedYear('all');
   };
+
+  const viewTitle =
+    statusFilter === 'active'
+      ? 'Active Packages'
+      : statusFilter === 'closed'
+      ? 'Closed Packages'
+      : 'All Packages';
 
   return (
     <div className="space-y-6">
@@ -197,8 +244,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by customer name, mobile no, or package"
-            aria-label="Search active customer packages"
+            placeholder="Search by customer name, mobile no, receipt, or package"
+            aria-label="Search customer packages"
             className="w-full pl-10 pr-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
           />
         </div>
@@ -207,7 +254,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            aria-label="Filter active packages by month"
+            aria-label="Filter packages by month"
             className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Months</option>
@@ -221,7 +268,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
           <select
             value={selectedYear}
             onChange={(e) => setSelectedYear(e.target.value)}
-            aria-label="Filter active packages by year"
+            aria-label="Filter packages by year"
             className="px-3 py-2 text-sm font-mono tabular-nums text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Years</option>
@@ -256,22 +303,64 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Active Packages Table */}
+      {/* Packages Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm">
-            <h2 className="font-display font-semibold text-slate-900">
-              Active Packages
-            </h2>
-            <span className="text-slate-300" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-xs font-mono tabular-nums text-slate-500">
-              Showing {filteredAndSortedPackages.length} of {activePackages.length} active
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-sm">
+              <h2 className="font-display font-semibold text-slate-900">
+                {viewTitle}
+              </h2>
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                {filteredAndSortedPackages.length} of {statusScopedPackages.length}
+              </span>
+            </div>
+
+            {/* Segmented Status Switcher (Read Active / Closed / All) */}
+            <div
+              role="group"
+              aria-label="Filter packages by status"
+              className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg text-xs"
+            >
+              {(
+                [
+                  { id: 'active', label: `Active (${stats.activePackagesCount})` },
+                  { id: 'closed', label: `Closed (${stats.closedPackagesCount})` },
+                  { id: 'all', label: `All (${soldPackages.length})` },
+                ] as const
+              ).map((tab) => {
+                const isSelected = statusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    aria-pressed={isSelected}
+                    className={`px-2.5 py-1 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                      isSelected
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsAssignOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Add Package
+            </button>
             <button
               type="button"
               onClick={() => setIsImportOpen(true)}
@@ -284,9 +373,9 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
               type="button"
               onClick={handleExportCsv}
               disabled={soldPackages.length === 0 || isExporting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
               {isExporting ? 'Exporting...' : 'Export'}
             </button>
           </div>
@@ -295,22 +384,36 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         {filteredAndSortedPackages.length === 0 ? (
           <div className="py-16 px-6 text-center">
             <p className="text-sm font-medium text-slate-900">
-              No active packages found
+              No packages found
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              {activePackages.length === 0
-                ? 'Customers with remaining service balance will appear here.'
-                : 'No active packages match the selected month, year, or search query.'}
+              {statusScopedPackages.length === 0
+                ? statusFilter === 'active'
+                  ? 'Add or import a package to get started.'
+                  : `No ${statusFilter === 'closed' ? 'closed' : 'recorded'} packages yet.`
+                : 'No packages match the selected month, year, or search query.'}
             </p>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleClearFilters}
-                className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer"
-              >
-                Clear Filters
-              </button>
-            )}
+            <div className="mt-4 flex items-center justify-center gap-2">
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="inline-flex items-center px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              )}
+              {soldPackages.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsAssignOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Add First Package
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -323,18 +426,24 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                   <th className="py-3 px-5 text-right whitespace-nowrap">
                     Balance Service Value
                   </th>
-                  <th className="py-3 px-5 text-right whitespace-nowrap">History</th>
+                  <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
                 {filteredAndSortedPackages.map((item) => {
                   const used = getSoldPackageServicesUsed(item);
                   const balance = item.serviceValue - used;
+                  const isClosed = item.serviceValue <= 0 || balance <= 0;
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
-                      <td className="py-3.5 px-5 font-medium text-slate-900 whitespace-nowrap">
-                        {item.customerName}
+                      <td className="py-3.5 px-5 whitespace-nowrap">
+                        <span className="font-medium text-slate-900 block">
+                          {item.customerName}
+                        </span>
+                        <span className="text-xs font-mono text-slate-500">
+                          {item.receiptNo}
+                        </span>
                       </td>
                       <td className="py-3.5 px-5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {item.customerMobileNo}
@@ -348,19 +457,51 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                        <span className="font-mono font-semibold tabular-nums text-naturals-700">
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            balance > 0
+                              ? 'text-naturals-700'
+                              : balance === 0
+                              ? 'text-slate-600'
+                              : 'text-amber-700'
+                          }`}
+                        >
                           {formatCurrency(balance)}
                         </span>
+                        {isClosed && (
+                          <span className="block text-[11px] font-medium text-slate-500 mt-0.5">
+                            Closed
+                          </span>
+                        )}
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => onOpenHistory(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                          History
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenHistory(item)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                            History
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPackage(item)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingPackage(item)}
+                            aria-label={`Delete package for ${item.customerName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -371,10 +512,30 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         )}
       </div>
 
+      <ManagerAssignModal
+        isOpen={isAssignOpen}
+        initialMobileNo=""
+        customers={customers}
+        onClose={() => setIsAssignOpen(false)}
+        onAssignPackage={onCreatePackage}
+      />
+
       <ImportPackagesModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
         onConfirmImport={onImportPackages}
+      />
+
+      <OwnerEditPackageModal
+        soldPackage={editingPackage}
+        onClose={() => setEditingPackage(null)}
+        onSave={onUpdatePackage}
+      />
+
+      <DeletePackageConfirmModal
+        soldPackage={deletingPackage}
+        onClose={() => setDeletingPackage(null)}
+        onConfirmDelete={onDeletePackage}
       />
     </div>
   );

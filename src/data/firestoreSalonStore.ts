@@ -35,6 +35,7 @@ import {
   getNextReceiptNo,
   ImportedPackageInput,
   normalizeMobile,
+  parseDateToYmd,
   sumServicesTotal,
 } from './salonStore';
 
@@ -517,6 +518,59 @@ export async function importSoldPackagesInFirestore(
     );
   }
 
+  // Ensure Firestore existence check for customers & packages not in local state
+  const missingMobiles = Array.from(
+    new Set(
+      items
+        .map((i) => normalizeMobile(i.customerMobileNo))
+        .filter((m) => m.length === 10 && !customerMap.has(m))
+    )
+  );
+  const missingPkgIds = Array.from(
+    new Set(
+      items
+        .map((i) => `pkg_${Math.round(i.packageValue)}_${Math.round(i.serviceValue)}`)
+        .filter((id) => !packageMap.has(id))
+    )
+  );
+
+  try {
+    await Promise.all([
+      ...missingMobiles.map(async (m) => {
+        const snap = await getDoc(doc(db, 'customers', m));
+        if (snap.exists()) {
+          customerMap.set(m, snap.data() as Customer);
+        }
+      }),
+      ...missingPkgIds.map(async (id) => {
+        const snap = await getDoc(doc(db, 'packages', id));
+        if (snap.exists()) {
+          packageMap.set(id, snap.data() as PackageTemplate);
+        }
+      }),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'customers');
+  }
+
+  // Deduplicate rows with identical receiptNo + mobileNo within the same file (latest row wins)
+  const dedupedItems: ImportedPackageInput[] = [];
+  const seenReceiptIndex = new Map<string, number>();
+  for (const item of items) {
+    const cleanMobile = normalizeMobile(item.customerMobileNo);
+    const cleanReceipt = item.receiptNo?.trim().slice(0, 40);
+    if (cleanReceipt) {
+      const key = `${cleanReceipt.toLowerCase()}__${cleanMobile}`;
+      const prevIdx = seenReceiptIndex.get(key);
+      if (prevIdx !== undefined) {
+        dedupedItems[prevIdx] = item;
+        continue;
+      }
+      seenReceiptIndex.set(key, dedupedItems.length);
+    }
+    dedupedItems.push(item);
+  }
+
   let activeCount = 0;
   let closedCount = 0;
 
@@ -532,8 +586,9 @@ export async function importSoldPackagesInFirestore(
   };
 
   try {
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
+    const baseTime = Date.now();
+    for (let index = 0; index < dedupedItems.length; index += 1) {
+      const item = dedupedItems[index];
       const cleanMobile = normalizeMobile(item.customerMobileNo);
       const cleanName = (item.customerName.trim() || 'Customer').slice(0, 120);
       const pkgId = `pkg_${Math.round(item.packageValue)}_${Math.round(item.serviceValue)}`;
@@ -552,14 +607,13 @@ export async function importSoldPackagesInFirestore(
         ? soldByReceiptMobile.get(`${cleanReceipt.toLowerCase()}__${cleanMobile}`)
         : undefined;
 
-      // Estimate ops for this item so parent & children always commit together
       const existingServicesDocs = existingSold
         ? await fetchSoldPackageServices(existingSold.id)
         : [];
       const opsNeeded =
-        (!customerMap.has(cleanMobile) ? 1 : 0) +
+        1 + // customer create or potential name update
         (!packageMap.has(pkgId) ? 1 : 0) +
-        1 +
+        1 + // soldPackage
         existingServicesDocs.length +
         item.services.length;
 
@@ -643,13 +697,13 @@ export async function importSoldPackagesInFirestore(
       }
 
       item.services.forEach((srv, sIdx) => {
-        const srvId = `srv_imp_${Date.now()}_${index}_${sIdx}`;
+        const srvId = `srv_imp_${baseTime}_${index}_${sIdx}`;
         batch.set(doc(db, 'soldPackages', soldId, 'services', srvId), {
           id: srvId,
           serviceName: (srv.serviceName || 'Service Visit').slice(0, 200),
           priceInclGst: srv.priceInclGst,
           date: (srv.date ?? '').slice(0, 20),
-          createdAt: new Date(Date.now() + sIdx).toISOString(),
+          createdAt: new Date(baseTime + sIdx).toISOString(),
           createdBy: uid,
         });
         opCount += 1;
@@ -661,7 +715,7 @@ export async function importSoldPackagesInFirestore(
     }
 
     return {
-      importedCount: items.length,
+      importedCount: dedupedItems.length,
       activeCount,
       closedCount,
     };
@@ -713,5 +767,208 @@ export async function resetDatabaseInFirestore(): Promise<void> {
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, 'soldPackages');
+  }
+}
+
+export interface OwnerPackageServiceDraft {
+  id?: string;
+  serviceName: string;
+  priceInclGst: number;
+  date: string;
+}
+
+export interface OwnerUpdateSoldPackageInput {
+  receiptNo: string;
+  customerName: string;
+  customerMobileNo: string;
+  packageValue: number;
+  serviceValue: number;
+  assignedDate: string;
+  services: OwnerPackageServiceDraft[];
+}
+
+export async function updateSoldPackageByOwnerInFirestore(
+  soldPackageId: string,
+  input: OwnerUpdateSoldPackageInput
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const soldPath = `soldPackages/${soldPackageId}`;
+  const soldRef = doc(db, 'soldPackages', soldPackageId);
+  const cleanMobile = normalizeMobile(input.customerMobileNo);
+  if (cleanMobile.length !== 10) {
+    throw new Error('Enter a valid 10-digit mobile number.');
+  }
+  const cleanName = (input.customerName.trim() || 'Customer').slice(0, 120);
+  const pkgId = `pkg_${Math.round(input.packageValue)}_${Math.round(input.serviceValue)}`;
+  const custRef = doc(db, 'customers', cleanMobile);
+  const pkgRef = doc(db, 'packages', pkgId);
+
+  let existingData: SoldPackage;
+  let custSnapExists = false;
+  let existingCustName = '';
+  let pkgSnapExists = false;
+  let existingServices: SoldServiceItem[] = [];
+
+  try {
+    const [soldSnap, custSnap, pkgSnap, srvList] = await Promise.all([
+      getDoc(soldRef),
+      getDoc(custRef),
+      getDoc(pkgRef),
+      fetchSoldPackageServices(soldPackageId),
+    ]);
+    if (!soldSnap.exists()) {
+      throw new Error('Package record no longer exists.');
+    }
+    existingData = soldSnap.data() as SoldPackage;
+    custSnapExists = custSnap.exists();
+    if (custSnapExists) {
+      existingCustName = String(custSnap.data()?.name ?? '');
+    }
+    pkgSnapExists = pkgSnap.exists();
+    existingServices = srvList;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, soldPath);
+  }
+
+  const nowIso = new Date().toISOString();
+  const baseTime = Date.now();
+  const cleanReceipt = (input.receiptNo.trim() || existingData.receiptNo).slice(0, 40);
+  const existingYmd = parseDateToYmd(existingData.assignedAt) || '';
+  const assignedAt =
+    input.assignedDate && input.assignedDate !== existingYmd
+      ? new Date(`${input.assignedDate}T12:00:00`).toISOString()
+      : existingData.assignedAt || nowIso;
+
+  const normalizedServices = input.services.map((srv) => ({
+    id: srv.id,
+    serviceName: (srv.serviceName.trim() || 'Service Visit').slice(0, 200),
+    priceInclGst:
+      Number.isFinite(srv.priceInclGst) && srv.priceInclGst >= 0
+        ? srv.priceInclGst
+        : 0,
+    date: (srv.date || input.assignedDate || '').slice(0, 20),
+  }));
+
+  const servicesUsedTotal = normalizedServices.reduce(
+    (sum, s) => sum + s.priceInclGst,
+    0
+  );
+  const servicesCount = normalizedServices.length;
+
+  const existingById = new Map<string, SoldServiceItem>();
+  for (const s of existingServices) {
+    existingById.set(s.id, s);
+  }
+  const keptIds = new Set<string>();
+
+  const batch = writeBatch(db);
+
+  if (!custSnapExists) {
+    batch.set(custRef, {
+      id: cleanMobile,
+      mobileNo: cleanMobile,
+      name: cleanName,
+      createdAt: nowIso,
+      createdBy: uid,
+    });
+  } else if (cleanName && cleanName !== existingCustName) {
+    batch.update(custRef, { name: cleanName });
+  }
+
+  if (!pkgSnapExists) {
+    batch.set(pkgRef, {
+      id: pkgId,
+      code: `Pay ${Math.round(input.packageValue)} Get ${Math.round(input.serviceValue)}`,
+      packageValue: input.packageValue,
+      serviceValue: input.serviceValue,
+      createdAt: nowIso,
+      createdBy: uid,
+    });
+  }
+
+  normalizedServices.forEach((srv, idx) => {
+    if (srv.id && existingById.has(srv.id)) {
+      keptIds.add(srv.id);
+      const prev = existingById.get(srv.id)!;
+      if (
+        prev.serviceName !== srv.serviceName ||
+        prev.priceInclGst !== srv.priceInclGst ||
+        prev.date !== srv.date
+      ) {
+        batch.update(doc(db, 'soldPackages', soldPackageId, 'services', srv.id), {
+          serviceName: srv.serviceName,
+          priceInclGst: srv.priceInclGst,
+          date: srv.date,
+        });
+      }
+    } else {
+      const srvId = `${makeId('srv')}_${idx}`;
+      batch.set(doc(db, 'soldPackages', soldPackageId, 'services', srvId), {
+        id: srvId,
+        serviceName: srv.serviceName,
+        priceInclGst: srv.priceInclGst,
+        date: srv.date,
+        createdAt: new Date(baseTime + idx).toISOString(),
+        createdBy: uid,
+      });
+    }
+  });
+
+  for (const prev of existingServices) {
+    if (!keptIds.has(prev.id)) {
+      batch.delete(doc(db, 'soldPackages', soldPackageId, 'services', prev.id));
+    }
+  }
+
+  batch.update(soldRef, {
+    receiptNo: cleanReceipt,
+    customerId: cleanMobile,
+    customerMobileNo: cleanMobile,
+    customerName: cleanName,
+    packageId: pkgId,
+    packageValue: input.packageValue,
+    serviceValue: input.serviceValue,
+    servicesUsedTotal,
+    servicesCount,
+    assignedAt,
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, soldPath);
+  }
+}
+
+export async function deleteSoldPackageInFirestore(
+  soldPackageId: string
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const soldPath = `soldPackages/${soldPackageId}`;
+  try {
+    const srvSnap = await getDocs(
+      query(collection(db, 'soldPackages', soldPackageId, 'services'), limit(500))
+    );
+    const deleteRefs = srvSnap.docs.map((d) => d.ref);
+    deleteRefs.push(doc(db, 'soldPackages', soldPackageId));
+
+    for (let i = 0; i < deleteRefs.length; i += MAX_BATCH_OPS) {
+      const chunk = deleteRefs.slice(i, i + MAX_BATCH_OPS);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, soldPath);
   }
 }

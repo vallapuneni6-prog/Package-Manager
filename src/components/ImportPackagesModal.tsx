@@ -66,9 +66,16 @@ export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
       await onConfirmImport(parseResult.items);
       onClose();
     } catch (err) {
-      setFileError(
-        err instanceof Error ? err.message : 'Unable to import packages. Please retry.'
-      );
+      let msg = 'Unable to import packages. Please retry.';
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          msg = parsed.error || err.message;
+        } catch {
+          msg = err.message;
+        }
+      }
+      setFileError(msg);
     } finally {
       setIsImporting(false);
     }

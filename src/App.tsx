@@ -20,7 +20,9 @@ import { ServiceHistoryModal } from './components/ServiceHistoryModal';
 import { auth } from './firebase';
 import {
   createManagerInFirestore,
+  deleteSoldPackageInFirestore,
   importSoldPackagesInFirestore,
+  OwnerUpdateSoldPackageInput,
   quickAssignPackageInFirestore,
   resetDatabaseInFirestore,
   resolveStaffAccess,
@@ -29,6 +31,7 @@ import {
   subscribeManagers,
   subscribePackages,
   subscribeSoldPackages,
+  updateSoldPackageByOwnerInFirestore,
   updateSoldPackageServiceInFirestore,
 } from './data/firestoreSalonStore';
 import { ImportedPackageInput } from './data/salonStore';
@@ -230,6 +233,46 @@ export default function App() {
       );
     setToastMessage(
       `Imported ${importedCount} packages (${activeCount} active, ${closedCount} closed saved).`
+    );
+  };
+
+  const handleOwnerCreatePackage = async (payload: {
+    customerMobileNo: string;
+    customerName: string;
+    payAmount: number;
+    getAmount: number;
+    servicesValue: number;
+    date: string;
+  }) => {
+    const { receiptNo } = await quickAssignPackageInFirestore(
+      db.soldPackages,
+      payload
+    );
+    setToastMessage(
+      `Added package ${receiptNo} for ${payload.customerName}.`
+    );
+  };
+
+  const handleOwnerUpdatePackage = async (
+    soldPackageId: string,
+    input: OwnerUpdateSoldPackageInput
+  ) => {
+    await updateSoldPackageByOwnerInFirestore(soldPackageId, input);
+    setToastMessage(
+      `Updated package ${input.receiptNo} for ${input.customerName}.`
+    );
+  };
+
+  const handleOwnerDeletePackage = async (soldPackageId: string) => {
+    const target = db.soldPackages.find((sp) => sp.id === soldPackageId);
+    await deleteSoldPackageInFirestore(soldPackageId);
+    if (selectedHistoryPackage?.id === soldPackageId) {
+      setSelectedHistoryPackage(null);
+    }
+    setToastMessage(
+      target
+        ? `Deleted package ${target.receiptNo} (${target.customerName}).`
+        : 'Deleted package record.'
     );
   };
 
@@ -462,8 +505,12 @@ export default function App() {
           {activeTab === 'dashboard' ? (
             <OwnerDashboardView
               soldPackages={db.soldPackages}
+              customers={db.customers}
               onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
               onImportPackages={handleImportPackages}
+              onCreatePackage={handleOwnerCreatePackage}
+              onUpdatePackage={handleOwnerUpdatePackage}
+              onDeletePackage={handleOwnerDeletePackage}
             />
           ) : (
             <ManagersView

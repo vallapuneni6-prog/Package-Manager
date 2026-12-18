@@ -222,18 +222,21 @@ service cloud.firestore {
         isValidSoldPackage(incoming()) &&
         incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
-        incoming().customerId == existing().customerId &&
-        incoming().customerMobileNo == existing().customerMobileNo &&
-        incoming().receiptNo == existing().receiptNo &&
         (
           (
             isOwner() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'customerName', 'packageId', 'packageValue', 'serviceValue',
+              'receiptNo', 'customerId', 'customerMobileNo', 'customerName',
+              'packageId', 'packageValue', 'serviceValue',
               'servicesUsedTotal', 'servicesCount', 'assignedAt'
-            ])
+            ]) &&
+            existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+            existsAfter(/databases/$(database)/documents/packages/$(incoming().packageId))
           ) ||
           (
+            incoming().customerId == existing().customerId &&
+            incoming().customerMobileNo == existing().customerMobileNo &&
+            incoming().receiptNo == existing().receiptNo &&
             incoming().diff(existing()).affectedKeys().hasOnly(['servicesUsedTotal', 'servicesCount']) &&
             incoming().packageValue == existing().packageValue &&
             incoming().serviceValue == existing().serviceValue &&

@@ -6,7 +6,18 @@ import {
   signOut,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyB7AELV5O2l3n1KTIlCDS4GErBwUIBkGaA',
+  authDomain: 'package-manager-136c3.firebaseapp.com',
+  projectId: 'package-manager-136c3',
+  storageBucket: 'package-manager-136c3.firebasestorage.app',
+  messagingSenderId: '772636372402',
+  appId: '1:772636372402:web:1c9472464b5f5d320308ab',
+};
+
+const FIRESTORE_DATABASE_ID =
+  'ai-studio-salonpackagemana-716c5f22-def2-4ed8-b71a-c09fae7541d0';
 
 export const OWNER_EMAIL = 'vallapuneni6@gmail.com';
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
@@ -15,7 +26,7 @@ const app = getApps().some((a) => a.name === '[DEFAULT]')
   ? getApp()
   : initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
