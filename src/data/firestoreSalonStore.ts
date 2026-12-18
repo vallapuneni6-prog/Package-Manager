@@ -571,6 +571,16 @@ export async function importSoldPackagesInFirestore(
     dedupedItems.push(item);
   }
 
+  const latestCustomerNameByMobile = new Map<string, string>();
+  for (const item of dedupedItems) {
+    const m = normalizeMobile(item.customerMobileNo);
+    const n = item.customerName.trim().slice(0, 120);
+    if (m.length === 10 && n) {
+      latestCustomerNameByMobile.set(m, n);
+    }
+  }
+  const writtenCustomerMobiles = new Set<string>();
+
   let activeCount = 0;
   let closedCount = 0;
 
@@ -610,8 +620,9 @@ export async function importSoldPackagesInFirestore(
       const existingServicesDocs = existingSold
         ? await fetchSoldPackageServices(existingSold.id)
         : [];
+      const needsCustomerWrite = !writtenCustomerMobiles.has(cleanMobile);
       const opsNeeded =
-        1 + // customer create or potential name update
+        (needsCustomerWrite ? 1 : 0) +
         (!packageMap.has(pkgId) ? 1 : 0) +
         1 + // soldPackage
         existingServicesDocs.length +
@@ -619,22 +630,28 @@ export async function importSoldPackagesInFirestore(
 
       await commitBatchIfNeeded(opsNeeded);
 
+      const finalCustomerName =
+        latestCustomerNameByMobile.get(cleanMobile) || cleanName;
       let customer = customerMap.get(cleanMobile);
       if (!customer) {
         customer = {
           id: cleanMobile,
           mobileNo: cleanMobile,
-          name: cleanName,
+          name: finalCustomerName,
           createdAt: item.assignedAt || nowIso,
           createdBy: uid,
         };
         customerMap.set(cleanMobile, customer);
-        batch.set(doc(db, 'customers', cleanMobile), customer);
-        opCount += 1;
-      } else if (cleanName && cleanName !== customer.name) {
-        customer = { ...customer, name: cleanName };
+        if (!writtenCustomerMobiles.has(cleanMobile)) {
+          batch.set(doc(db, 'customers', cleanMobile), customer);
+          writtenCustomerMobiles.add(cleanMobile);
+          opCount += 1;
+        }
+      } else if (!writtenCustomerMobiles.has(cleanMobile) && finalCustomerName && finalCustomerName !== customer.name) {
+        customer = { ...customer, name: finalCustomerName };
         customerMap.set(cleanMobile, customer);
-        batch.update(doc(db, 'customers', cleanMobile), { name: cleanName });
+        batch.update(doc(db, 'customers', cleanMobile), { name: finalCustomerName });
+        writtenCustomerMobiles.add(cleanMobile);
         opCount += 1;
       }
 
