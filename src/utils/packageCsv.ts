@@ -136,9 +136,10 @@ function parseServiceHistory(
   return items;
 }
 
-export function exportPackagesToCsv(soldPackages: SoldPackage[]): void {
+export function exportPackagesToCsv(soldPackages: SoldPackage[], filenameSuffix = ''): void {
   const headers = [
     'Receipt No',
+    'Branch',
     'Customer Name',
     'Mobile No',
     'Package Name',
@@ -169,6 +170,7 @@ export function exportPackagesToCsv(soldPackages: SoldPackage[]): void {
 
     const row = [
       item.receiptNo,
+      item.branchName || item.branchId || '',
       item.customerName,
       item.customerMobileNo,
       packageLabel,
@@ -191,8 +193,11 @@ export function exportPackagesToCsv(soldPackages: SoldPackage[]): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   const todayFormatted = formatDateShort(getTodayDateInputValue());
+  const cleanSuffix = filenameSuffix
+    ? `_${filenameSuffix.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`
+    : '';
   link.href = url;
-  link.download = `naturals_packages_${todayFormatted}.csv`;
+  link.download = `naturals_packages${cleanSuffix}_${todayFormatted}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -202,6 +207,7 @@ export function exportPackagesToCsv(soldPackages: SoldPackage[]): void {
 export function downloadSamplePackagesCsv(): void {
   const headers = [
     'Receipt No',
+    'Branch',
     'Customer Name',
     'Mobile No',
     'Package Name',
@@ -216,6 +222,7 @@ export function downloadSamplePackagesCsv(): void {
   const sampleRows = [
     [
       'SLN-2001',
+      'Naturals · Madinaguda',
       'Priya Nair',
       '9849012345',
       'Pay 10000 Get 13000',
@@ -228,6 +235,7 @@ export function downloadSamplePackagesCsv(): void {
     ],
     [
       'SLN-2002',
+      'Naturals · Madinaguda',
       'Deepak Verma',
       '9849054321',
       'Pay 5000 Get 6500',
@@ -240,6 +248,7 @@ export function downloadSamplePackagesCsv(): void {
     ],
     [
       'SLN-2003',
+      'Naturals · Madinaguda',
       'Lakshmi Rao',
       '9849098765',
       'Pay 5000 Get 0',
@@ -312,6 +321,7 @@ function buildImportedItem(
   }
 
   const receiptNo = pickField(rowMap, ['Receipt No', 'Bill No', 'Invoice No']);
+  const branchName = pickField(rowMap, ['Branch', 'Salon Branch', 'Salon', 'Location', 'Outlet']);
   const packageNameRaw = pickField(rowMap, ['Package Name', 'Package', 'Plan']);
   const parsedFromLabel = parsePayGetFromLabel(packageNameRaw);
 
@@ -411,6 +421,7 @@ function buildImportedItem(
   return {
     item: {
       receiptNo: receiptNo || undefined,
+      branchName: branchName || undefined,
       customerName: customerName || `Customer ${cleanMobile.slice(-4)}`,
       customerMobileNo: cleanMobile,
       packageValue: Math.max(0, packageValue),

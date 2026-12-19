@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import {
+  DEFAULT_BRANCH_ID,
   formatCurrency,
   getTodayDateInputValue,
   normalizeMobile,
 } from '../data/salonStore';
-import { Customer } from '../types/salon';
+import { Customer, SalonBranch } from '../types/salon';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
 
 interface ManagerAssignModalProps {
   isOpen: boolean;
   initialMobileNo: string;
   customers: Customer[];
+  branches?: SalonBranch[];
+  defaultBranchId?: string;
   onClose: () => void;
   onAssignPackage: (payload: {
     customerMobileNo: string;
@@ -20,6 +23,7 @@ interface ManagerAssignModalProps {
     getAmount: number;
     servicesValue: number;
     date: string;
+    branchId?: string;
   }) => Promise<void> | void;
 }
 
@@ -27,6 +31,8 @@ export const ManagerAssignModal: React.FC<ManagerAssignModalProps> = ({
   isOpen,
   initialMobileNo,
   customers,
+  branches,
+  defaultBranchId,
   onClose,
   onAssignPackage,
 }) => {
@@ -36,23 +42,35 @@ export const ManagerAssignModal: React.FC<ManagerAssignModalProps> = ({
   const [getInput, setGetInput] = useState('');
   const [servicesValueInput, setServicesValueInput] = useState('0');
   const [date, setDate] = useState(getTodayDateInputValue());
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    defaultBranchId || branches?.[0]?.id || DEFAULT_BRANCH_ID
+  );
   const [error, setError] = useState('');
   const [isAssigning, setIsAssigning] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       const normalized = normalizeMobile(initialMobileNo);
-      const existingCustomer = customers.find((c) => c.mobileNo === normalized);
+      const nextBranchId =
+        defaultBranchId && defaultBranchId !== 'all' && defaultBranchId !== '__unassigned__'
+          ? defaultBranchId
+          : branches?.[0]?.id || DEFAULT_BRANCH_ID;
+      const existingCustomer = customers.find(
+        (c) =>
+          c.mobileNo === normalized &&
+          (!branches || (c.branchId || DEFAULT_BRANCH_ID) === nextBranchId)
+      );
       setMobileNo(normalized);
       setCustomerName(existingCustomer ? existingCustomer.name : '');
       setPayInput('');
       setGetInput('');
       setServicesValueInput('0');
       setDate(getTodayDateInputValue());
+      setSelectedBranchId(nextBranchId);
       setError('');
       setIsAssigning(false);
     }
-  }, [isOpen, initialMobileNo, customers]);
+  }, [isOpen, initialMobileNo, customers, branches, defaultBranchId]);
 
   if (!isOpen) return null;
 
@@ -117,6 +135,7 @@ export const ManagerAssignModal: React.FC<ManagerAssignModalProps> = ({
         getAmount,
         servicesValue: numericServicesValue,
         date,
+        branchId: branches && branches.length > 0 ? selectedBranchId : undefined,
       });
       onClose();
     } catch (err) {
@@ -162,6 +181,29 @@ export const ManagerAssignModal: React.FC<ManagerAssignModalProps> = ({
               className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700"
             >
               {error}
+            </div>
+          )}
+
+          {branches && branches.length > 0 && (
+            <div>
+              <label
+                htmlFor="mgr-assign-branch"
+                className="block text-sm font-medium text-slate-800 mb-1.5"
+              >
+                Salon Branch
+              </label>
+              <select
+                id="mgr-assign-branch"
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 

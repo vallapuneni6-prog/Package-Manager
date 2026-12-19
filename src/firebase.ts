@@ -19,6 +19,11 @@ const FIRESTORE_DATABASE_ID =
   'ai-studio-salonpackagemana-716c5f22-def2-4ed8-b71a-c09fae7541d0';
 
 export const OWNER_EMAIL = 'vallapuneni6@gmail.com';
+export const SUPER_OWNER_EMAIL = 'vallapuneni@live.com';
+export const CRUD_OWNER_USERNAME = 'vallapuneni6';
+export const SUPER_OWNER_USERNAME = 'vallapuneni';
+export const SYNTHETIC_EMAIL_DOMAIN = 'staff.naturals.local';
+export const USERNAME_PATTERN = /^[a-z0-9_-]{3,32}$/;
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 const app = getApps().some((a) => a.name === '[DEFAULT]')
@@ -57,7 +62,7 @@ export async function provisionEmailPasswordAccount(
     }
     if (code === 'auth/email-already-in-use') {
       throw new Error(
-        'This email already has an authentication login in Firebase. Use a different Email ID or remove the existing user in Firebase Authentication.'
+        'This username is already in use. Please choose a different username.'
       );
     }
     if (code === 'auth/weak-password') {
@@ -132,6 +137,35 @@ async function testConnection(): Promise<void> {
 }
 
 void testConnection();
+
+export function normalizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '');
+}
+
+export function isValidUsername(username: string): boolean {
+  return USERNAME_PATTERN.test(normalizeUsername(username));
+}
+
+export function usernameToAuthEmail(username: string): string {
+  const clean = normalizeUsername(username);
+  if (clean === CRUD_OWNER_USERNAME) return OWNER_EMAIL;
+  if (clean === SUPER_OWNER_USERNAME) return SUPER_OWNER_EMAIL;
+  return `${clean}@${SYNTHETIC_EMAIL_DOMAIN}`;
+}
+
+export function emailToUsername(email: string): string {
+  const clean = email.trim().toLowerCase();
+  if (clean === OWNER_EMAIL) return CRUD_OWNER_USERNAME;
+  if (clean === SUPER_OWNER_EMAIL) return SUPER_OWNER_USERNAME;
+  if (clean.endsWith(`@${SYNTHETIC_EMAIL_DOMAIN}`)) {
+    return clean.slice(0, -(`@${SYNTHETIC_EMAIL_DOMAIN}`.length));
+  }
+  const localPart = clean.split('@')[0] || clean;
+  return localPart.replace(/[^a-z0-9_-]/g, '_');
+}
 
 export function emailToManagerId(email: string): string {
   return email

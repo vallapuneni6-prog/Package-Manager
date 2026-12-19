@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Building2,
   CheckCircle2,
   LayoutDashboard,
   Loader2,
@@ -10,44 +11,63 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { BranchesView } from './components/BranchesView';
 import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
 import { ManagersView } from './components/ManagersView';
 import { OwnerDashboardView } from './components/OwnerDashboardView';
 import { OwnersView } from './components/OwnersView';
 import { ServiceHistoryModal } from './components/ServiceHistoryModal';
-import { auth } from './firebase';
+import { auth, emailToUsername } from './firebase';
+import { USE_LOCAL_MOCK_DATA } from './data/dataMode';
 import {
+  LocalDemoUser,
+  signOutLocalDemo,
+  subscribeLocalAuth,
+} from './data/localMockStore';
+import {
+  assignLegacyRecordsToBranchInFirestore,
+  BranchRef,
+  createBranchInFirestore,
   createManagerInFirestore,
   createOwnerInFirestore,
+  deleteBranchInFirestore,
   deleteOwnerInFirestore,
   deleteSoldPackageInFirestore,
   importSoldPackagesInFirestore,
   OwnerUpdateSoldPackageInput,
   quickAssignPackageInFirestore,
-  resetDatabaseInFirestore,
   resolveStaffAccess,
   StaffAccessResolution,
+  subscribeBranches,
   subscribeCustomers,
   subscribeManagers,
   subscribeOwners,
   subscribePackages,
   subscribeSoldPackages,
+  updateBranchInFirestore,
+  updateManagerBranchInFirestore,
   updateSoldPackageByOwnerInFirestore,
   updateSoldPackageServiceInFirestore,
-} from './data/firestoreSalonStore';
-import { ImportedPackageInput } from './data/salonStore';
+} from './data/salonDataClient';
+import {
+  DEFAULT_BRANCH_ID,
+  DEFAULT_BRANCH_NAME,
+  ImportedPackageInput,
+} from './data/salonStore';
 import {
   ManagerSession,
   OwnerAccount,
   OwnerSidebarTab,
+  SalonBranch,
   SalonDatabaseState,
   SoldPackage,
   UserRole,
 } from './types/salon';
 
 const EMPTY_DB: SalonDatabaseState = {
+  branches: [],
   packages: [],
   customers: [],
   managers: [],
@@ -55,15 +75,21 @@ const EMPTY_DB: SalonDatabaseState = {
   soldPackages: [],
 };
 
+type AppAuthUser = {
+  uid: string;
+  username?: string | null;
+  email: string | null;
+  displayName: string | null;
+};
+
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<AppAuthUser | null>(null);
   const [staffAccess, setStaffAccess] = useState<StaffAccessResolution | null>(null);
   const [isResolvingAccess, setIsResolvingAccess] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const [preferredRole, setPreferredRole] = useState<UserRole>('manager');
-  const [activeRole, setActiveRole] = useState<UserRole>('owner');
 
   const [db, setDb] = useState<SalonDatabaseState>(EMPTY_DB);
   const [activeTab, setActiveTab] = useState<OwnerSidebarTab>('dashboard');
@@ -85,6 +111,19 @@ export default function App() {
   }, [toastMessage]);
 
   useEffect(() => {
+    if (USE_LOCAL_MOCK_DATA) {
+      return subscribeLocalAuth((localUser: LocalDemoUser | null) => {
+        setFirebaseUser(localUser);
+        setAuthReady(true);
+        if (!localUser) {
+          setStaffAccess(null);
+          setDb(EMPTY_DB);
+          setAuthError('');
+          setIsResolvingAccess(false);
+        }
+      });
+    }
+
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
@@ -109,13 +148,6 @@ export default function App() {
       .then((access) => {
         if (cancelled) return;
         setStaffAccess(access);
-        if (access.isAuthorized) {
-          if (access.isOwner) {
-            setActiveRole(preferredRole);
-          } else {
-            setActiveRole('manager');
-          }
-        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -125,9 +157,14 @@ export default function App() {
         setStaffAccess({
           isAuthorized: false,
           isOwner: false,
+          isSuperOwner: false,
+          isCrudOwner: false,
           isManager: false,
           ownerAccount: null,
           managerAccount: null,
+          branchId: DEFAULT_BRANCH_ID,
+          branchName: DEFAULT_BRANCH_NAME,
+          branchDetails: null,
         });
       })
       .finally(() => {
@@ -139,11 +176,22 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, firebaseUser, preferredRole]);
+  }, [authReady, firebaseUser]);
 
   // Auth-gated live Firestore subscriptions
   const isAuthorized = Boolean(authReady && firebaseUser && staffAccess?.isAuthorized);
   const isOwnerUser = Boolean(staffAccess?.isOwner);
+  const isSuperOwner = Boolean(isOwnerUser && staffAccess?.isSuperOwner);
+  const canCrud = Boolean(isOwnerUser && staffAccess?.isCrudOwner);
+
+  useEffect(() => {
+    if (!isSuperOwner && activeTab === 'owners') {
+      setActiveTab('dashboard');
+    }
+  }, [isSuperOwner, activeTab]);
+
+  const managerBranchScope =
+    isAuthorized && !isOwnerUser ? staffAccess?.branchId || DEFAULT_BRANCH_ID : undefined;
 
   useEffect(() => {
     if (!isAuthorized) return;
@@ -152,13 +200,15 @@ export default function App() {
       (soldPackages) => {
         setDb((prev) => ({ ...prev, soldPackages }));
       },
-      setSyncError
+      setSyncError,
+      managerBranchScope
     );
     const unsubCust = subscribeCustomers(
       (customers) => {
         setDb((prev) => ({ ...prev, customers }));
       },
-      setSyncError
+      setSyncError,
+      managerBranchScope
     );
     const unsubPkg = subscribePackages(
       (packages) => {
@@ -166,6 +216,14 @@ export default function App() {
       },
       setSyncError
     );
+    const unsubBranches = isOwnerUser
+      ? subscribeBranches(
+          (branches) => {
+            setDb((prev) => ({ ...prev, branches }));
+          },
+          setSyncError
+        )
+      : () => {};
     const unsubMgr = isOwnerUser
       ? subscribeManagers(
           (managers) => {
@@ -174,7 +232,7 @@ export default function App() {
           setSyncError
         )
       : () => {};
-    const unsubOwn = isOwnerUser
+    const unsubOwn = isSuperOwner
       ? subscribeOwners(
           (owners) => {
             setDb((prev) => ({ ...prev, owners }));
@@ -187,22 +245,20 @@ export default function App() {
       unsubSold();
       unsubCust();
       unsubPkg();
+      unsubBranches();
       unsubMgr();
       unsubOwn();
     };
-  }, [isAuthorized, isOwnerUser]);
+  }, [isAuthorized, isOwnerUser, isSuperOwner, managerBranchScope]);
 
   const handleLogout = async () => {
     setIsMobileSidebarOpen(false);
     setSelectedHistoryPackage(null);
+    if (USE_LOCAL_MOCK_DATA) {
+      await signOutLocalDemo();
+      return;
+    }
     await signOut(auth);
-  };
-
-  const handleResetDemo = async () => {
-    if (!isOwnerUser) return;
-    await resetDatabaseInFirestore();
-    setSelectedHistoryPackage(null);
-    setToastMessage('All package and customer data has been cleared from Firestore.');
   };
 
   const actorDisplayName =
@@ -210,6 +266,35 @@ export default function App() {
     staffAccess?.managerAccount?.name ||
     firebaseUser?.displayName ||
     (staffAccess?.isOwner ? 'Salon Owner' : 'Salon Manager');
+
+  const resolveBranchRef = (branchId?: string): BranchRef => {
+    if (branchId) {
+      const found = db.branches.find((b) => b.id === branchId);
+      if (found) {
+        return {
+          id: found.id,
+          name: found.name,
+          code: found.code,
+          address: found.address,
+          phone: found.phone,
+          gstin: found.gstin,
+        };
+      }
+    }
+    if (db.branches.length > 0) {
+      const preferred =
+        db.branches.find((b) => b.id === DEFAULT_BRANCH_ID) || db.branches[0];
+      return {
+        id: preferred.id,
+        name: preferred.name,
+        code: preferred.code,
+        address: preferred.address,
+        phone: preferred.phone,
+        gstin: preferred.gstin,
+      };
+    }
+    return { id: DEFAULT_BRANCH_ID, name: DEFAULT_BRANCH_NAME, code: 'SLN' };
+  };
 
   const handleQuickAssignPackage = async (payload: {
     customerMobileNo: string;
@@ -219,9 +304,18 @@ export default function App() {
     servicesValue: number;
     date: string;
   }) => {
+    const managerBranch: BranchRef = {
+      id: staffAccess?.branchId || DEFAULT_BRANCH_ID,
+      name: staffAccess?.branchName || DEFAULT_BRANCH_NAME,
+      code: staffAccess?.branchDetails?.code || 'SLN',
+      address: staffAccess?.branchDetails?.address,
+      phone: staffAccess?.branchDetails?.phone,
+      gstin: staffAccess?.branchDetails?.gstin,
+    };
     return quickAssignPackageInFirestore(db.soldPackages, {
       ...payload,
       actorName: actorDisplayName,
+      branch: managerBranch,
     });
   };
 
@@ -230,70 +324,134 @@ export default function App() {
     newServicesAmount: number,
     date: string
   ) => {
+    const managerBranch: BranchRef = {
+      id: staffAccess?.branchId || DEFAULT_BRANCH_ID,
+      name: staffAccess?.branchName || DEFAULT_BRANCH_NAME,
+      code: staffAccess?.branchDetails?.code || 'SLN',
+      address: staffAccess?.branchDetails?.address,
+      phone: staffAccess?.branchDetails?.phone,
+      gstin: staffAccess?.branchDetails?.gstin,
+    };
     return updateSoldPackageServiceInFirestore(
       soldPackageId,
       newServicesAmount,
       date,
+      actorDisplayName,
+      managerBranch
+    );
+  };
+
+  const assertCanCrud = () => {
+    if (!canCrud) {
+      throw new Error('Only vallapuneni6 can create, edit, or delete records.');
+    }
+  };
+
+  const handleCreateBranch = async (payload: {
+    id?: string;
+    name: string;
+    code?: string;
+    address?: string;
+    phone?: string;
+    gstin?: string;
+  }) => {
+    const created = await createBranchInFirestore(payload);
+    setToastMessage(`Added salon branch ${created.name}.`);
+  };
+
+  const handleUpdateBranch = async (
+    branchId: string,
+    payload: {
+      name: string;
+      code?: string;
+      address?: string;
+      phone?: string;
+      gstin?: string;
+    }
+  ) => {
+    await updateBranchInFirestore(branchId, payload);
+    setToastMessage(`Updated salon branch ${payload.name}.`);
+  };
+
+  const handleDeleteBranch = async (branch: SalonBranch) => {
+    await deleteBranchInFirestore(branch.id);
+    setToastMessage(`Deleted salon branch ${branch.name}.`);
+  };
+
+  const handleAssignLegacyRecords = async (targetBranch: BranchRef) => {
+    assertCanCrud();
+    const result = await assignLegacyRecordsToBranchInFirestore(
+      targetBranch,
+      db.soldPackages,
+      db.customers,
+      db.managers,
       actorDisplayName
+    );
+    setToastMessage(
+      `Assigned ${result.updatedPackages} packages, ${result.updatedCustomers} customers, and ${result.updatedManagers} managers to ${targetBranch.name}.`
     );
   };
 
   const handleCreateManager = async (payload: {
     name: string;
     mobileNo: string;
-    email: string;
+    username: string;
     password: string;
+    branchId: string;
+    branchName: string;
   }) => {
     const created = await createManagerInFirestore(payload);
-    setToastMessage(`Added manager ${created.name} (${created.email}).`);
+    setToastMessage(
+      `Added manager ${created.name} (@${created.username} · ${payload.branchName}).`
+    );
+  };
+
+  const handleUpdateManagerBranch = async (
+    managerId: string,
+    branch: { id: string; name: string }
+  ) => {
+    await updateManagerBranchInFirestore(managerId, branch);
+    const mgr = db.managers.find((m) => m.id === managerId);
+    setToastMessage(
+      `Assigned ${mgr?.name || 'manager'} to ${branch.name}.`
+    );
   };
 
   const handleCreateOwner = async (payload: {
     name: string;
     mobileNo: string;
-    email: string;
+    username: string;
     password: string;
   }) => {
     const created = await createOwnerInFirestore(payload);
-    setToastMessage(`Added owner ${created.name} (${created.email}).`);
+    setToastMessage(`Added owner ${created.name} (@${created.username}).`);
   };
 
   const handleDeleteOwner = async (owner: OwnerAccount) => {
     await deleteOwnerInFirestore(owner.id);
-    setToastMessage(`Removed owner access for ${owner.name} (${owner.email}).`);
+    setToastMessage(`Removed owner access for ${owner.name} (@${owner.username}).`);
   };
 
-  const handleImportPackages = async (items: ImportedPackageInput[]) => {
-    const { importedCount, activeCount, closedCount } =
+  const handleImportPackages = async (
+    items: ImportedPackageInput[],
+    branchId: string
+  ) => {
+    const defaultBranch = resolveBranchRef(branchId);
+    const { importedCount, activeCount, closedCount, skippedCount } =
       await importSoldPackagesInFirestore(
         db.customers,
         db.packages,
         db.soldPackages,
         items,
-        actorDisplayName
+        actorDisplayName,
+        db.branches,
+        defaultBranch,
+        canCrud
       );
     setToastMessage(
-      `Imported ${importedCount} packages (${activeCount} active, ${closedCount} closed saved).`
-    );
-  };
-
-  const handleOwnerCreatePackage = async (payload: {
-    customerMobileNo: string;
-    customerName: string;
-    payAmount: number;
-    getAmount: number;
-    servicesValue: number;
-    date: string;
-  }) => {
-    const { receiptNo } = await quickAssignPackageInFirestore(
-      db.soldPackages,
-      {
-        ...payload,
-        actorName: actorDisplayName,
-      }
-    );
-    setToastMessage(
-      `Added package ${receiptNo} for ${payload.customerName}.`
+      skippedCount > 0
+        ? `Imported ${importedCount} new packages (${activeCount} active, ${closedCount} closed; ${skippedCount} existing skipped in view-only mode).`
+        : `Imported ${importedCount} packages (${activeCount} active, ${closedCount} closed saved).`
     );
   };
 
@@ -301,6 +459,7 @@ export default function App() {
     soldPackageId: string,
     input: OwnerUpdateSoldPackageInput
   ) => {
+    assertCanCrud();
     await updateSoldPackageByOwnerInFirestore(
       soldPackageId,
       input,
@@ -312,6 +471,7 @@ export default function App() {
   };
 
   const handleOwnerDeletePackage = async (soldPackageId: string) => {
+    assertCanCrud();
     const target = db.soldPackages.find((sp) => sp.id === soldPackageId);
     await deleteSoldPackageInFirestore(soldPackageId);
     if (selectedHistoryPackage?.id === soldPackageId) {
@@ -348,13 +508,28 @@ export default function App() {
     );
   }
 
+  const resolvedSessionUsername =
+    staffAccess.ownerAccount?.username ||
+    staffAccess.managerAccount?.username ||
+    firebaseUser.username ||
+    emailToUsername(firebaseUser.email ?? '');
+
   const session: ManagerSession = {
     uid: firebaseUser.uid,
+    username: resolvedSessionUsername,
     email: firebaseUser.email ?? '',
     name: actorDisplayName,
-    branch: 'Naturals · Madinaguda',
-    role: staffAccess.isOwner ? activeRole : 'manager',
+    branchId: staffAccess.branchId || DEFAULT_BRANCH_ID,
+    branch: staffAccess.isOwner
+      ? `All Branches (${db.branches.length})`
+      : staffAccess.branchName || DEFAULT_BRANCH_NAME,
+    branchCode: staffAccess.branchDetails?.code,
+    branchAddress: staffAccess.branchDetails?.address,
+    branchPhone: staffAccess.branchDetails?.phone,
+    branchGstin: staffAccess.branchDetails?.gstin,
+    role: staffAccess.isOwner ? 'owner' : 'manager',
     isOwnerAccount: staffAccess.isOwner,
+    canCrud,
     loggedInAt: new Date().toISOString(),
   };
 
@@ -364,10 +539,6 @@ export default function App() {
         session={session}
         db={db}
         onLogout={handleLogout}
-        onResetDemo={handleResetDemo}
-        onSwitchToOwner={
-          session.isOwnerAccount ? () => setActiveRole('owner') : undefined
-        }
         onUpdatePackageService={handleUpdatePackageService}
         onQuickAssignPackage={handleQuickAssignPackage}
       />
@@ -380,8 +551,11 @@ export default function App() {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'branches', label: 'Branches', icon: Building2 },
     { id: 'managers', label: 'Managers', icon: UserCog },
-    { id: 'owners', label: 'Owners', icon: ShieldCheck },
+    ...(isSuperOwner
+      ? [{ id: 'owners' as OwnerSidebarTab, label: 'Owners', icon: ShieldCheck }]
+      : []),
   ];
 
   const sidebarContent = (
@@ -439,7 +613,7 @@ export default function App() {
       <div className="p-4 border-t border-naturals-900 space-y-3">
         <div className="px-2">
           <p className="text-sm font-medium text-white truncate">{session.name}</p>
-          <p className="text-xs text-naturals-300 truncate mt-0.5">{session.email}</p>
+          <p className="text-xs font-mono text-naturals-300 truncate mt-0.5">@{session.username}</p>
         </div>
         <div className="flex flex-col gap-1.5">
           <button
@@ -497,6 +671,8 @@ export default function App() {
               <h1 className="font-display font-semibold text-slate-900 truncate">
                 {activeTab === 'dashboard'
                   ? 'Dashboard'
+                  : activeTab === 'branches'
+                  ? 'Branches'
                   : activeTab === 'managers'
                   ? 'Managers'
                   : 'Owners'}
@@ -533,31 +709,47 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'dashboard' ? (
-            <OwnerDashboardView
+          {activeTab === 'owners' && isSuperOwner ? (
+            <OwnersView
+              owners={db.owners}
+              managers={db.managers}
+              currentUsername={session.username}
+              onCreateOwner={handleCreateOwner}
+              onDeleteOwner={handleDeleteOwner}
+            />
+          ) : activeTab === 'branches' ? (
+            <BranchesView
+              branches={db.branches}
+              managers={db.managers}
               soldPackages={db.soldPackages}
               customers={db.customers}
-              managers={db.managers}
-              owners={db.owners}
-              onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
-              onImportPackages={handleImportPackages}
-              onCreatePackage={handleOwnerCreatePackage}
-              onUpdatePackage={handleOwnerUpdatePackage}
-              onDeletePackage={handleOwnerDeletePackage}
+              canCrud={isOwnerUser}
+              canAssignLegacy={canCrud}
+              onCreateBranch={handleCreateBranch}
+              onUpdateBranch={handleUpdateBranch}
+              onDeleteBranch={handleDeleteBranch}
+              onAssignLegacyRecords={handleAssignLegacyRecords}
             />
           ) : activeTab === 'managers' ? (
             <ManagersView
               managers={db.managers}
               owners={db.owners}
+              branches={db.branches}
+              canCrud={isOwnerUser}
               onCreateManager={handleCreateManager}
+              onUpdateManagerBranch={handleUpdateManagerBranch}
             />
           ) : (
-            <OwnersView
-              owners={db.owners}
+            <OwnerDashboardView
+              soldPackages={db.soldPackages}
               managers={db.managers}
-              currentUserEmail={session.email}
-              onCreateOwner={handleCreateOwner}
-              onDeleteOwner={handleDeleteOwner}
+              owners={db.owners}
+              branches={db.branches}
+              canCrud={canCrud}
+              onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
+              onImportPackages={handleImportPackages}
+              onUpdatePackage={handleOwnerUpdatePackage}
+              onDeletePackage={handleOwnerDeletePackage}
             />
           )}
         </main>
@@ -568,6 +760,7 @@ export default function App() {
         soldPackage={selectedHistoryPackage}
         managers={db.managers}
         owners={db.owners}
+        branches={db.branches}
         onClose={() => setSelectedHistoryPackage(null)}
       />
     </div>

@@ -1,7 +1,27 @@
 import { SoldPackage, SoldServiceItem } from '../types/salon';
 
+export const DEFAULT_BRANCH_ID = 'madinaguda';
+export const DEFAULT_BRANCH_NAME = 'Naturals · Madinaguda';
+
+export function makeBranchId(name: string): string {
+  const cleaned = name
+    .trim()
+    .toLowerCase()
+    .replace(/^naturals[\s·\-]+/i, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return cleaned || `branch_${Date.now()}`;
+}
+
+export function makeBranchCustomerId(branchId: string, mobileNo: string): string {
+  const cleanBranch = branchId.replace(/[^a-zA-Z0-9_-]/g, '_') || DEFAULT_BRANCH_ID;
+  return `${cleanBranch}_${normalizeMobile(mobileNo)}`;
+}
+
 export interface ImportedPackageInput {
   receiptNo?: string;
+  branchName?: string;
   customerName: string;
   customerMobileNo: string;
   packageValue: number;
@@ -129,10 +149,15 @@ export function getSoldPackageServicesUsed(pkg: SoldPackage): number {
   return sumServicesTotal(pkg.services);
 }
 
-export function getNextReceiptNo(soldPackages: SoldPackage[]): string {
+export function getNextReceiptNo(
+  soldPackages: SoldPackage[],
+  prefix = 'SLN'
+): string {
+  const cleanPrefix = (prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'SLN').slice(0, 8);
+  const pattern = new RegExp(`^${cleanPrefix}-(\\d+)$`, 'i');
   let maxNum = 1000;
   for (const sp of soldPackages) {
-    const match = /^SLN-(\d+)$/i.exec(sp.receiptNo.trim());
+    const match = pattern.exec(sp.receiptNo.trim());
     if (match) {
       const n = Number(match[1]);
       if (Number.isFinite(n) && n > maxNum) {
@@ -140,7 +165,7 @@ export function getNextReceiptNo(soldPackages: SoldPackage[]): string {
       }
     }
   }
-  return `SLN-${maxNum + 1}`;
+  return `${cleanPrefix}-${maxNum + 1}`;
 }
 
 export function resolveStaffTag(

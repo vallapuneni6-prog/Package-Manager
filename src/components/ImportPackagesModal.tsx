@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, Upload, X } from 'lucide-react';
-import { ImportedPackageInput } from '../data/salonStore';
+import {
+  DEFAULT_BRANCH_ID,
+  DEFAULT_BRANCH_NAME,
+  ImportedPackageInput,
+} from '../data/salonStore';
+import { SalonBranch } from '../types/salon';
 import {
   downloadSamplePackagesCsv,
   ParsedImportResult,
@@ -9,12 +14,19 @@ import {
 
 interface ImportPackagesModalProps {
   isOpen: boolean;
+  branches?: SalonBranch[];
+  defaultBranchId?: string;
   onClose: () => void;
-  onConfirmImport: (items: ImportedPackageInput[]) => Promise<void> | void;
+  onConfirmImport: (
+    items: ImportedPackageInput[],
+    branchId: string
+  ) => Promise<void> | void;
 }
 
 export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
   isOpen,
+  branches = [],
+  defaultBranchId,
   onClose,
   onConfirmImport,
 }) => {
@@ -23,6 +35,9 @@ export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
   const [parseResult, setParseResult] = useState<ParsedImportResult | null>(null);
   const [fileError, setFileError] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    defaultBranchId || branches[0]?.id || DEFAULT_BRANCH_ID
+  );
 
   useEffect(() => {
     if (!isOpen) {
@@ -33,8 +48,14 @@ export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    } else {
+      setSelectedBranchId(
+        defaultBranchId && defaultBranchId !== 'all' && defaultBranchId !== '__unassigned__'
+          ? defaultBranchId
+          : branches[0]?.id || DEFAULT_BRANCH_ID
+      );
     }
-  }, [isOpen]);
+  }, [isOpen, defaultBranchId, branches]);
 
   if (!isOpen) return null;
 
@@ -63,7 +84,7 @@ export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
     setIsImporting(true);
     setFileError('');
     try {
-      await onConfirmImport(parseResult.items);
+      await onConfirmImport(parseResult.items, selectedBranchId);
       onClose();
     } catch (err) {
       let msg = 'Unable to import packages. Please retry.';
@@ -123,6 +144,38 @@ export const ImportPackagesModal: React.FC<ImportPackagesModalProps> = ({
             >
               {fileError}
             </div>
+          )}
+
+          {branches.length > 0 && (
+            <div>
+              <label
+                htmlFor="import-branch-select"
+                className="block text-sm font-medium text-slate-800 mb-1.5"
+              >
+                Default Salon Branch
+              </label>
+              <select
+                id="import-branch-select"
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              >
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Rows without a &quot;Branch&quot; column will be saved to this salon branch.
+              </p>
+            </div>
+          )}
+
+          {branches.length === 0 && (
+            <p className="text-xs text-slate-500">
+              Importing into <strong className="text-slate-700">{DEFAULT_BRANCH_NAME}</strong>. Add branches in the Branches tab to import separately per outlet.
+            </p>
           )}
 
           {/* File Drop / Picker */}

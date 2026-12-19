@@ -1,3 +1,16 @@
+export interface SalonBranch {
+  id: string;
+  name: string;
+  code?: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+  createdAt: string;
+  createdBy?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface PackageTemplate {
   id: string;
   code: string;
@@ -11,6 +24,8 @@ export interface Customer {
   id: string;
   mobileNo: string;
   name: string;
+  branchId?: string;
+  branchName?: string;
   createdAt: string;
   createdBy?: string;
 }
@@ -19,7 +34,10 @@ export interface ManagerAccount {
   id: string;
   name: string;
   mobileNo: string;
+  username: string;
   email: string;
+  branchId?: string;
+  branchName?: string;
   authUid?: string;
   passcodeHash?: string;
   createdAt: string;
@@ -30,11 +48,31 @@ export interface OwnerAccount {
   id: string;
   name: string;
   mobileNo: string;
+  username: string;
   email: string;
   authUid?: string;
   passcodeHash?: string;
   createdAt: string;
   createdBy?: string;
+}
+
+export interface ThermalInvoiceRecord {
+  customerName: string;
+  customerMobileNo: string;
+  receiptNo: string;
+  packageName: string;
+  previousBalance: number;
+  servicesValueUsed: number;
+  balanceServicesValue: number;
+  latestServiceAmount: number;
+  date: string;
+  actionType: 'assigned' | 'updated';
+  branchId?: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  branchGstin?: string;
+  savedAt: string;
 }
 
 export interface SoldServiceItem {
@@ -48,11 +86,14 @@ export interface SoldServiceItem {
   updatedBy?: string;
   updatedByName?: string;
   updatedAt?: string;
+  invoice?: ThermalInvoiceRecord;
 }
 
 export interface SoldPackage {
   id: string;
   receiptNo: string;
+  branchId?: string;
+  branchName?: string;
   customerId: string;
   customerMobileNo: string;
   customerName: string;
@@ -74,15 +115,23 @@ export type UserRole = 'manager' | 'owner';
 
 export interface ManagerSession {
   uid: string;
+  username: string;
   email: string;
   name: string;
+  branchId: string;
   branch: string;
+  branchCode?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  branchGstin?: string;
   role: UserRole;
   isOwnerAccount: boolean;
+  canCrud?: boolean;
   loggedInAt: string;
 }
 
 export interface SalonDatabaseState {
+  branches: SalonBranch[];
   packages: PackageTemplate[];
   customers: Customer[];
   managers: ManagerAccount[];
@@ -90,4 +139,4 @@ export interface SalonDatabaseState {
   soldPackages: SoldPackage[];
 }
 
-export type OwnerSidebarTab = 'dashboard' | 'managers' | 'owners';
+export type OwnerSidebarTab = 'dashboard' | 'branches' | 'managers' | 'owners';

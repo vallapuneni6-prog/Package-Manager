@@ -5,7 +5,6 @@ import {
   Download,
   History,
   Pencil,
-  Plus,
   Search,
   Trash2,
   Upload,
@@ -13,7 +12,7 @@ import {
 import {
   fetchSoldPackagesWithServices,
   OwnerUpdateSoldPackageInput,
-} from '../data/firestoreSalonStore';
+} from '../data/salonDataClient';
 import {
   formatCurrency,
   formatDateShort,
@@ -22,29 +21,21 @@ import {
   ImportedPackageInput,
   resolveStaffTag,
 } from '../data/salonStore';
-import { Customer, ManagerAccount, OwnerAccount, SoldPackage } from '../types/salon';
+import { ManagerAccount, OwnerAccount, SalonBranch, SoldPackage } from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
 import { CustomerVisitCalendarModal } from './CustomerVisitCalendarModal';
 import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
 import { ImportPackagesModal } from './ImportPackagesModal';
-import { ManagerAssignModal } from './ManagerAssignModal';
 import { OwnerEditPackageModal } from './OwnerEditPackageModal';
 
 interface OwnerDashboardViewProps {
   soldPackages: SoldPackage[];
-  customers: Customer[];
   managers: ManagerAccount[];
   owners?: OwnerAccount[];
+  branches: SalonBranch[];
+  canCrud?: boolean;
   onOpenHistory: (soldPackage: SoldPackage) => void;
-  onImportPackages: (items: ImportedPackageInput[]) => Promise<void>;
-  onCreatePackage: (payload: {
-    customerMobileNo: string;
-    customerName: string;
-    payAmount: number;
-    getAmount: number;
-    servicesValue: number;
-    date: string;
-  }) => Promise<void>;
+  onImportPackages: (items: ImportedPackageInput[], branchId: string) => Promise<void>;
   onUpdatePackage: (
     soldPackageId: string,
     input: OwnerUpdateSoldPackageInput
@@ -72,22 +63,22 @@ type PackageStatusFilter = 'active' | 'closed' | 'all';
 
 export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   soldPackages,
-  customers,
   managers,
   owners = [],
+  branches,
+  canCrud = false,
   onOpenHistory,
   onImportPackages,
-  onCreatePackage,
   onUpdatePackage,
   onDeletePackage,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [branchFilter, setBranchFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<PackageStatusFilter>('active');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<DateSortOrder>('newest');
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);
   const [deletingPackage, setDeletingPackage] = useState<SoldPackage | null>(null);
   const [calendarCustomer, setCalendarCustomer] = useState<{
@@ -96,16 +87,75 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
+  const hasUnassignedPackages = useMemo(
+    () => soldPackages.some((item) => !item.branchId),
+    [soldPackages]
+  );
+
+  const branchScopedPackages = useMemo(() => {
+    if (branchFilter === 'all') return soldPackages;
+    if (branchFilter === '__unassigned__') {
+      return soldPackages.filter((item) => !item.branchId);
+    }
+    return soldPackages.filter((item) => item.branchId === branchFilter);
+  }, [soldPackages, branchFilter]);
+
+  const activeBranchLabel = useMemo(() => {
+    if (branchFilter === 'all') return 'All branches';
+    if (branchFilter === '__unassigned__') return 'Unassigned records';
+    return branches.find((b) => b.id === branchFilter)?.name || branchFilter;
+  }, [branchFilter, branches]);
+
   const handleExportCsv = async () => {
-    if (soldPackages.length === 0 || isExporting) return;
+    if (branchScopedPackages.length === 0 || isExporting) return;
     setIsExporting(true);
     try {
-      const populated = await fetchSoldPackagesWithServices(soldPackages);
-      exportPackagesToCsv(populated);
+      const populated = await fetchSoldPackagesWithServices(branchScopedPackages);
+      const suffix =
+        branchFilter === 'all'
+          ? 'all_branches'
+          : branchFilter === '__unassigned__'
+          ? 'unassigned'
+          : activeBranchLabel;
+      exportPackagesToCsv(populated, suffix);
     } finally {
       setIsExporting(false);
     }
   };
+
+  const periodScopedPackages = useMemo(() => {
+    if (selectedMonth === 'all' && selectedYear === 'all') {
+      return branchScopedPackages;
+    }
+    return branchScopedPackages.filter((item) => {
+      const assignedDate = new Date(item.assignedAt);
+      const itemYear = Number.isNaN(assignedDate.getTime())
+        ? null
+        : assignedDate.getFullYear();
+      const itemMonth = Number.isNaN(assignedDate.getTime())
+        ? null
+        : assignedDate.getMonth() + 1;
+
+      if (selectedYear !== 'all' && itemYear !== Number(selectedYear)) {
+        return false;
+      }
+      if (selectedMonth !== 'all' && itemMonth !== Number(selectedMonth)) {
+        return false;
+      }
+      return true;
+    });
+  }, [branchScopedPackages, selectedMonth, selectedYear]);
+
+  const activePeriodLabel = useMemo(() => {
+    if (selectedMonth === 'all' && selectedYear === 'all') return null;
+    const monthName =
+      selectedMonth !== 'all'
+        ? MONTH_OPTIONS.find((m) => String(m.value) === selectedMonth)?.label || ''
+        : '';
+    if (monthName && selectedYear !== 'all') return `${monthName} ${selectedYear}`;
+    if (monthName) return monthName;
+    return selectedYear;
+  }, [selectedMonth, selectedYear]);
 
   const stats = useMemo(() => {
     let totalPackagesValue = 0;
@@ -113,7 +163,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     let activePackagesCount = 0;
     let closedPackagesCount = 0;
 
-    for (const item of soldPackages) {
+    for (const item of periodScopedPackages) {
       totalPackagesValue += item.packageValue;
       const used = getSoldPackageServicesUsed(item);
       const balance = item.serviceValue - used;
@@ -132,20 +182,20 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       activePackagesCount,
       closedPackagesCount,
     };
-  }, [soldPackages]);
+  }, [periodScopedPackages]);
 
   const statusScopedPackages = useMemo(() => {
-    if (statusFilter === 'all') return soldPackages;
-    return soldPackages.filter((item) => {
+    if (statusFilter === 'all') return periodScopedPackages;
+    return periodScopedPackages.filter((item) => {
       const used = getSoldPackageServicesUsed(item);
       const isActive = item.serviceValue > 0 && item.serviceValue - used > 0;
       return statusFilter === 'active' ? isActive : !isActive;
     });
-  }, [soldPackages, statusFilter]);
+  }, [periodScopedPackages, statusFilter]);
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>();
-    for (const item of statusScopedPackages) {
+    for (const item of branchScopedPackages) {
       const d = new Date(item.assignedAt);
       if (!Number.isNaN(d.getTime())) {
         yearSet.add(d.getFullYear());
@@ -155,27 +205,12 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       yearSet.add(new Date().getFullYear());
     }
     return Array.from(yearSet).sort((a, b) => b - a);
-  }, [statusScopedPackages]);
+  }, [branchScopedPackages]);
 
   const filteredAndSortedPackages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
     const filtered = statusScopedPackages.filter((item) => {
-      const assignedDate = new Date(item.assignedAt);
-      const itemYear = Number.isNaN(assignedDate.getTime())
-        ? null
-        : assignedDate.getFullYear();
-      const itemMonth = Number.isNaN(assignedDate.getTime())
-        ? null
-        : assignedDate.getMonth() + 1;
-
-      if (selectedYear !== 'all' && itemYear !== Number(selectedYear)) {
-        return false;
-      }
-      if (selectedMonth !== 'all' && itemMonth !== Number(selectedMonth)) {
-        return false;
-      }
-
       if (!q) return true;
 
       const pkgLabel = formatPackagePayGetLabel(
@@ -194,11 +229,13 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         managers,
         owners
       ).toLowerCase();
+      const branchLabel = (item.branchName || item.branchId || '').toLowerCase();
       return (
         item.customerName.toLowerCase().includes(q) ||
         item.customerMobileNo.includes(q) ||
         pkgLabel.includes(q) ||
         item.receiptNo.toLowerCase().includes(q) ||
+        branchLabel.includes(q) ||
         enteredLabel.includes(q) ||
         editedLabel.includes(q)
       );
@@ -209,13 +246,17 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       const timeB = new Date(b.assignedAt).getTime() || 0;
       return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
     });
-  }, [statusScopedPackages, searchQuery, selectedMonth, selectedYear, sortOrder, managers, owners]);
+  }, [statusScopedPackages, searchQuery, sortOrder, managers, owners]);
 
   const hasActiveFilters =
-    searchQuery.trim() !== '' || selectedMonth !== 'all' || selectedYear !== 'all';
+    searchQuery.trim() !== '' ||
+    branchFilter !== 'all' ||
+    selectedMonth !== 'all' ||
+    selectedYear !== 'all';
 
   const handleClearFilters = () => {
     setSearchQuery('');
+    setBranchFilter('all');
     setSelectedMonth('all');
     setSelectedYear('all');
   };
@@ -234,25 +275,33 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
           <div className="p-6 flex flex-col justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
-              Total Packages Value
+              Total Packages Value · {activeBranchLabel}
+              {activePeriodLabel ? ` · ${activePeriodLabel}` : ''}
             </span>
             <span className="font-display text-3xl font-semibold text-slate-900 tabular-nums tracking-tight">
               {formatCurrency(stats.totalPackagesValue)}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              Total package amount received till date · {soldPackages.length} sold ({stats.activePackagesCount} active, {stats.closedPackagesCount} closed)
+              {activePeriodLabel
+                ? `Total package amount received in ${activePeriodLabel}`
+                : 'Total package amount received till date'}{' '}
+              · {periodScopedPackages.length} sold ({stats.activePackagesCount} active, {stats.closedPackagesCount} closed)
             </span>
           </div>
 
           <div className="p-6 flex flex-col justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
-              Pending Services Value
+              Pending Services Value · {activeBranchLabel}
+              {activePeriodLabel ? ` · ${activePeriodLabel}` : ''}
             </span>
             <span className="font-display text-3xl font-semibold text-naturals-700 tabular-nums tracking-tight">
               {formatCurrency(stats.pendingServicesValue)}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              Remaining services value till date · {stats.activePackagesCount} active packages
+              {activePeriodLabel
+                ? `Remaining services value for ${activePeriodLabel}`
+                : 'Remaining services value till date'}{' '}
+              · {stats.activePackagesCount} active {stats.activePackagesCount === 1 ? 'package' : 'packages'}
             </span>
           </div>
         </div>
@@ -276,6 +325,25 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {(branches.length > 0 || hasUnassignedPackages) && (
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              aria-label="Filter packages by salon branch"
+              className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+            >
+              <option value="all">All Branches</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+              {hasUnassignedPackages && (
+                <option value="__unassigned__">Unassigned (Legacy)</option>
+              )}
+            </select>
+          )}
+
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
@@ -354,7 +422,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                 [
                   { id: 'active', label: `Active (${stats.activePackagesCount})` },
                   { id: 'closed', label: `Closed (${stats.closedPackagesCount})` },
-                  { id: 'all', label: `All (${soldPackages.length})` },
+                  { id: 'all', label: `All (${periodScopedPackages.length})` },
                 ] as const
               ).map((tab) => {
                 const isSelected = statusFilter === tab.id;
@@ -378,14 +446,11 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsAssignOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              Add Package
-            </button>
+            {!canCrud && (
+              <span className="text-[11px] font-medium text-slate-500 mr-1">
+                View, Import &amp; Export
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setIsImportOpen(true)}
@@ -397,7 +462,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             <button
               type="button"
               onClick={handleExportCsv}
-              disabled={soldPackages.length === 0 || isExporting}
+              disabled={branchScopedPackages.length === 0 || isExporting}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
@@ -414,12 +479,12 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             <p className="text-xs text-slate-500 mt-1">
               {statusScopedPackages.length === 0
                 ? statusFilter === 'active'
-                  ? 'Add or import a package to get started.'
+                  ? 'Packages generated by managers while assigning at the desk will appear here.'
                   : `No ${statusFilter === 'closed' ? 'closed' : 'recorded'} packages yet.`
                 : 'No packages match the selected month, year, or search query.'}
             </p>
-            <div className="mt-4 flex items-center justify-center gap-2">
-              {hasActiveFilters && (
+            {hasActiveFilters && (
+              <div className="mt-4 flex items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={handleClearFilters}
@@ -427,18 +492,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                 >
                   Clear Filters
                 </button>
-              )}
-              {soldPackages.length === 0 && (
-                <button
-                  type="button"
-                  onClick={() => setIsAssignOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Add First Package
-                </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -482,6 +537,13 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                         <span className="text-xs font-mono text-slate-500">
                           {item.receiptNo}
                         </span>
+                        {branchFilter === 'all' && (branches.length > 0 || item.branchName) && (
+                          <span className="block text-[11px] text-slate-500 mt-0.5">
+                            {item.branchName || (
+                              <span className="text-amber-700">Unassigned branch</span>
+                            )}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3.5 px-5 font-mono tabular-nums whitespace-nowrap">
                         <button
@@ -549,23 +611,27 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                             <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                             History
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingPackage(item)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingPackage(item)}
-                            aria-label={`Delete package for ${item.customerName}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Delete
-                          </button>
+                          {canCrud && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPackage(item)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingPackage(item)}
+                                aria-label={`Delete package for ${item.customerName}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                Delete
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -577,22 +643,17 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         )}
       </div>
 
-      <ManagerAssignModal
-        isOpen={isAssignOpen}
-        initialMobileNo=""
-        customers={customers}
-        onClose={() => setIsAssignOpen(false)}
-        onAssignPackage={onCreatePackage}
-      />
-
       <ImportPackagesModal
         isOpen={isImportOpen}
+        branches={branches}
+        defaultBranchId={branchFilter}
         onClose={() => setIsImportOpen(false)}
         onConfirmImport={onImportPackages}
       />
 
       <OwnerEditPackageModal
         soldPackage={editingPackage}
+        branches={branches}
         onClose={() => setEditingPackage(null)}
         onSave={onUpdatePackage}
       />
@@ -605,7 +666,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
 
       <CustomerVisitCalendarModal
         customer={calendarCustomer}
-        soldPackages={soldPackages}
+        soldPackages={branchScopedPackages}
         managers={managers}
         owners={owners}
         onClose={() => setCalendarCustomer(null)}

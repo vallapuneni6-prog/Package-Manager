@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
-import { fetchSoldPackagesWithServices } from '../data/firestoreSalonStore';
+import { fetchSoldPackagesWithServices } from '../data/salonDataClient';
 import {
   formatCurrency,
   formatDateShort,

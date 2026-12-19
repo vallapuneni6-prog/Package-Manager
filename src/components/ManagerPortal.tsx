@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  Download,
   History,
+  LayoutDashboard,
   LogOut,
-  RotateCcw,
+  Menu,
+  MessageCircle,
+  Package,
   Scissors,
   Search,
   UserPlus,
   X,
 } from 'lucide-react';
+import { fetchSoldPackageServices } from '../data/salonDataClient';
 import {
   formatCurrency,
   formatDateShort,
@@ -17,19 +20,29 @@ import {
   getSoldPackageServicesUsed,
   getTodayDateInputValue,
   normalizeMobile,
+  parseDateToYmd,
 } from '../data/salonStore';
-import { ManagerSession, SalonDatabaseState, SoldPackage } from '../types/salon';
-import { downloadThermalInvoiceImage } from '../utils/thermalInvoicePdf';
+import {
+  ManagerSession,
+  SalonBranch,
+  SalonDatabaseState,
+  SoldPackage,
+  SoldServiceItem,
+} from '../types/salon';
+import {
+  buildWhatsAppChatUrl,
+  copyInvoiceImageOnly,
+  shareInvoiceImageOnWhatsApp,
+} from '../utils/thermalInvoicePdf';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
 import { ManagerAssignModal } from './ManagerAssignModal';
 import { ServiceHistoryModal } from './ServiceHistoryModal';
+import { ThermalInvoiceCard } from './ThermalInvoiceCard';
 
 interface ManagerPortalProps {
   session: ManagerSession;
   db: SalonDatabaseState;
   onLogout: () => void;
-  onResetDemo: () => Promise<void> | void;
-  onSwitchToOwner?: () => void;
   onUpdatePackageService: (
     soldPackageId: string,
     newServicesAmount: number,
@@ -57,14 +70,17 @@ interface InvoiceSnapshot {
   latestServiceAmount: number;
   date: string;
   actionType: 'assigned' | 'updated';
+  branchId?: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  branchGstin?: string;
 }
 
 export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   session,
   db,
   onLogout,
-  onResetDemo,
-  onSwitchToOwner,
   onUpdatePackageService,
   onQuickAssignPackage,
 }) => {
@@ -80,12 +96,105 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const [invoiceSnapshot, setInvoiceSnapshot] = useState<InvoiceSnapshot | null>(null);
-  const [logoFailed, setLogoFailed] = useState(false);
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [shareNote, setShareNote] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'packages'>('dashboard');
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [historyPackage, setHistoryPackage] = useState<SoldPackage | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [todayYmd, setTodayYmd] = useState<string>(() => getTodayDateInputValue());
+  const [hydratedServices, setHydratedServices] = useState<
+    Record<string, { sig: string; items: SoldServiceItem[] }>
+  >({});
+
+  useEffect(() => {
+    const syncToday = () => {
+      const next = getTodayDateInputValue();
+      setTodayYmd((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener('focus', syncToday);
+    return () => window.removeEventListener('focus', syncToday);
+  }, []);
+
+  useEffect(() => {
+    const toFetch = db.soldPackages.filter((pkg) => {
+      if (pkg.services.length > 0) return false;
+      if (pkg.servicesCount <= 0 && pkg.servicesUsedTotal <= 0) return false;
+      const assignedToday = parseDateToYmd(pkg.assignedAt) === todayYmd;
+      const updatedToday = pkg.updatedAt
+        ? parseDateToYmd(pkg.updatedAt) === todayYmd
+        : false;
+      if (!assignedToday && !updatedToday) return false;
+      const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
+      return hydratedServices[pkg.id]?.sig !== sig;
+    });
+
+    if (toFetch.length === 0) return;
+    let cancelled = false;
+
+    Promise.all(
+      toFetch.map(async (pkg) => {
+        const items = await fetchSoldPackageServices(pkg.id);
+        const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
+        return { id: pkg.id, sig, items };
+      })
+    )
+      .then((results) => {
+        if (cancelled) return;
+        setHydratedServices((prev) => {
+          const next = { ...prev };
+          for (const entry of results) {
+            next[entry.id] = { sig: entry.sig, items: entry.items };
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // Leave existing totals displayed if a background subcollection read fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [db.soldPackages, todayYmd, hydratedServices]);
+
+  const todayStats = useMemo(() => {
+    let totalPackageValueToday = 0;
+    let newPackagesCount = 0;
+    let totalServiceValueToday = 0;
+    let serviceEntriesCount = 0;
+
+    for (const pkg of db.soldPackages) {
+      if (parseDateToYmd(pkg.assignedAt) === todayYmd) {
+        totalPackageValueToday += Number(pkg.packageValue) || 0;
+        newPackagesCount += 1;
+      }
+
+      const items =
+        pkg.services.length > 0
+          ? pkg.services
+          : hydratedServices[pkg.id]?.items ?? [];
+      for (const srv of items) {
+        const srvDate = parseDateToYmd(srv.date || srv.createdAt || pkg.assignedAt);
+        if (srvDate === todayYmd) {
+          const amount = Number(srv.priceInclGst) || 0;
+          if (amount > 0) {
+            totalServiceValueToday += amount;
+            serviceEntriesCount += 1;
+          }
+        }
+      }
+    }
+
+    return {
+      totalPackageValueToday,
+      newPackagesCount,
+      totalServiceValueToday,
+      serviceEntriesCount,
+    };
+  }, [db.soldPackages, todayYmd, hydratedServices]);
 
   useEffect(() => {
     if (!statusBanner) return;
@@ -147,6 +256,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     setServiceDate(getTodayDateInputValue());
     setUpdateError('');
     setInvoiceSnapshot(null);
+    setShareNote(null);
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -209,6 +319,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         latestServiceAmount: amount,
         date: serviceDate,
         actionType: 'updated',
+        branchId: session.branchId,
+        branchName: session.branch,
+        branchAddress: session.branchAddress,
+        branchPhone: session.branchPhone,
+        branchGstin: session.branchGstin,
       });
       setStatusBanner(
         `Package updated for ${activePackage.customerName}. Balance Services Value: ${formatCurrency(nextBalance)}.`
@@ -248,6 +363,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       latestServiceAmount: payload.servicesValue,
       date: payload.date,
       actionType: 'assigned',
+      branchId: session.branchId,
+      branchName: session.branch,
+      branchAddress: session.branchAddress,
+      branchPhone: session.branchPhone,
+      branchGstin: session.branchGstin,
     });
 
     setStatusBanner(
@@ -255,18 +375,41 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     );
   };
 
-  const handleDownloadInvoice = async () => {
-    if (!invoiceSnapshot || isDownloadingPdf) return;
-    setIsDownloadingPdf(true);
-    try {
-      await downloadThermalInvoiceImage(invoiceSnapshot);
-    } finally {
-      setIsDownloadingPdf(false);
-    }
+  const handleShareWhatsApp = () => {
+    if (!invoiceSnapshot) return;
+    setShareNote('Copying invoice image & opening WhatsApp chat…');
+    void copyInvoiceImageOnly(invoiceSnapshot).then((status) => {
+      if (status === 'copied') {
+        setShareNote(
+          'Invoice image copied & WhatsApp chat opened. Paste (Ctrl+V) in the chat to send the image.'
+        );
+      } else if (status === 'downloaded') {
+        setShareNote(
+          'Invoice image saved & WhatsApp chat opened. Attach the saved PNG image in the chat to send it.'
+        );
+      } else {
+        setShareNote('Unable to prepare invoice image. Please try again.');
+      }
+    });
   };
+
+  const handleMobileShareWhatsApp = async () => {
+    if (!invoiceSnapshot) return;
+    const result = await shareInvoiceImageOnWhatsApp(invoiceSnapshot);
+    setShareNote(result.message);
+  };
+
+  const isMobileDevice =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const canNativeFileShare =
+    isMobileDevice &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.canShare === 'function';
 
   const handleReturnToSearchHome = () => {
     setInvoiceSnapshot(null);
+    setShareNote(null);
     setSearchedMobile(null);
     setSearchInput('');
     setSelectedSoldId('');
@@ -277,6 +420,24 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       searchInputRef.current?.focus();
     });
   };
+
+  const managerBranchesForHistory: SalonBranch[] = useMemo(
+    () =>
+      db.branches.length > 0
+        ? db.branches
+        : [
+            {
+              id: session.branchId,
+              name: session.branch,
+              code: session.branchCode,
+              address: session.branchAddress,
+              phone: session.branchPhone,
+              gstin: session.branchGstin,
+              createdAt: session.loggedInAt,
+            },
+          ],
+    [db.branches, session]
+  );
 
   const servicesUsed = activePackage ? getSoldPackageServicesUsed(activePackage) : 0;
   const balanceServices = activePackage ? activePackage.serviceValue - servicesUsed : 0;
@@ -289,62 +450,279 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   );
   const closedMatchesCount = matchingPackages.length - activeMatchesCount;
 
-  return (
-    <div className="min-h-screen bg-[#faf8fc] flex flex-col print:bg-white">
-      {/* Clean 3-Zone Top Header */}
-      <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-8 print:hidden">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-naturals-700 text-white">
-            <Scissors className="w-4 h-4" aria-hidden="true" />
-          </span>
-          <span className="font-display text-base font-semibold text-slate-900 whitespace-nowrap">
-            Naturals Package Manager
-          </span>
+  const currentMonthPrefix = todayYmd.slice(0, 7);
+  const currentMonthLabel = useMemo(() => {
+    const [yr, mo] = currentMonthPrefix.split('-').map(Number);
+    if (!yr || !mo) return 'Current Month';
+    const d = new Date(yr, mo - 1, 1);
+    return d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  }, [currentMonthPrefix]);
+
+  const currentMonthPackages = useMemo(() => {
+    return db.soldPackages
+      .filter((pkg) => {
+        const ymd = parseDateToYmd(pkg.assignedAt);
+        return Boolean(ymd && ymd.startsWith(currentMonthPrefix));
+      })
+      .sort((a, b) => {
+        const timeA = new Date(a.assignedAt).getTime() || 0;
+        const timeB = new Date(b.assignedAt).getTime() || 0;
+        return timeB - timeA;
+      });
+  }, [db.soldPackages, currentMonthPrefix]);
+
+  const currentMonthPackageValueTotal = useMemo(
+    () => currentMonthPackages.reduce((acc, pkg) => acc + (Number(pkg.packageValue) || 0), 0),
+    [currentMonthPackages]
+  );
+
+  const navItems: {
+    id: 'dashboard' | 'packages';
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'packages', label: 'Packages', icon: Package },
+  ];
+
+  const sidebarContent = (
+    <div className="h-full flex flex-col justify-between bg-naturals-950 text-naturals-100">
+      <div>
+        <div className="px-5 h-16 flex items-center justify-between border-b border-naturals-900">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-naturals-700 text-white shrink-0">
+              <Scissors className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="font-display text-base font-semibold text-white tracking-tight truncate">
+              Naturals Manager
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            aria-label="Close navigation menu"
+            className="lg:hidden p-1.5 text-naturals-300 hover:text-white rounded-md"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        <div className="hidden md:flex items-center gap-2 text-xs text-slate-500">
-          <span className="font-medium text-slate-700">{session.name}</span>
-          <span aria-hidden="true">·</span>
-          <span>{session.branch}</span>
-        </div>
+        <nav aria-label="Manager sidebar navigation" className="p-3 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setIsMobileSidebarOpen(false);
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'bg-naturals-700 text-white'
+                    : 'text-naturals-200 hover:text-white hover:bg-naturals-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          {session.isOwnerAccount && onSwitchToOwner && (
-            <button
-              type="button"
-              onClick={onSwitchToOwner}
-              className="px-3 py-1.5 text-xs font-medium text-naturals-700 bg-naturals-50 hover:bg-naturals-100 border border-naturals-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Owner View
-            </button>
-          )}
-          {session.isOwnerAccount && (
-            <button
-              type="button"
-              onClick={() => {
-                void onResetDemo();
-                handleReturnToSearchHome();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Reset Data
-            </button>
-          )}
+      <div className="p-4 border-t border-naturals-900 space-y-3">
+        <div className="px-2">
+          <p className="text-sm font-medium text-white truncate">{session.name}</p>
+          <p className="text-xs font-mono text-naturals-300 truncate mt-0.5">
+            @{session.username}
+          </p>
+        </div>
+        <div className="flex flex-col gap-1.5">
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-naturals-200 hover:text-white hover:bg-naturals-900 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            Sign Out
+            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Sign Out</span>
           </button>
         </div>
-      </header>
+      </div>
+    </div>
+  );
 
-      {/* Main Focused Desk Workspace */}
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-10 print:py-0 print:px-0">
-        {statusBanner && (
+  return (
+    <div className="min-h-screen bg-[#faf8fc] flex print:bg-white">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-60 shrink-0 border-r border-naturals-900 sticky top-0 h-screen print:hidden">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Sidebar Overlay */}
+      {isMobileSidebarOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex print:hidden">
+          <div
+            className="fixed inset-0 bg-slate-950/50"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-50 w-64 max-w-[80vw] h-full shadow-xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar */}
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 print:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-500 whitespace-nowrap">Manager Dashboard</span>
+              <span className="text-slate-300" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-display font-semibold text-slate-900 truncate">
+                {activeTab === 'dashboard' ? 'Dashboard' : 'Packages'}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden sm:inline text-xs text-slate-500 whitespace-nowrap">
+              {session.branch}
+            </span>
+          </div>
+        </header>
+
+        {activeTab === 'packages' ? (
+          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 print:hidden">
+            <section
+              aria-label="Current month packages reference table"
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Packages · {currentMonthLabel}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    Current month reference only · {currentMonthPackages.length}{' '}
+                    {currentMonthPackages.length === 1 ? 'package' : 'packages'} ·{' '}
+                    {formatCurrency(currentMonthPackageValueTotal)} received
+                  </p>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                  Read-only reference
+                </span>
+              </div>
+
+              {currentMonthPackages.length === 0 ? (
+                <div className="py-16 px-6 text-center">
+                  <p className="text-sm font-medium text-slate-900">
+                    No packages for {currentMonthLabel} yet
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Packages assigned in the current month will appear here for reference.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
+                        <th className="py-3 px-5 whitespace-nowrap">Date</th>
+                        <th className="py-3 px-5 whitespace-nowrap">Receipt No</th>
+                        <th className="py-3 px-5 whitespace-nowrap">Customer</th>
+                        <th className="py-3 px-5 whitespace-nowrap">Package</th>
+                        <th className="py-3 px-5 text-right whitespace-nowrap">Used</th>
+                        <th className="py-3 px-5 text-right whitespace-nowrap">Balance</th>
+                        <th className="py-3 px-5 whitespace-nowrap">Status</th>
+                        <th className="py-3 px-5 text-right whitespace-nowrap">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {currentMonthPackages.map((pkg) => {
+                        const used = getSoldPackageServicesUsed(pkg);
+                        const balance = pkg.serviceValue - used;
+                        const isActive = pkg.serviceValue > 0 && balance > 0;
+                        return (
+                          <tr key={pkg.id} className="hover:bg-slate-50/90 transition-colors">
+                            <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
+                              {formatDateShort(pkg.assignedAt)}
+                            </td>
+                            <td className="py-3.5 px-5 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                              {pkg.receiptNo}
+                            </td>
+                            <td className="py-3.5 px-5 whitespace-nowrap">
+                              <span className="font-medium text-slate-900 block">
+                                {pkg.customerName}
+                              </span>
+                              <span className="text-xs font-mono tabular-nums text-slate-500">
+                                {pkg.customerMobileNo}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-5 text-slate-800 tabular-nums whitespace-nowrap">
+                              {formatPackagePayGetLabel(pkg.packageValue, pkg.serviceValue)}
+                            </td>
+                            <td className="py-3.5 px-5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {formatCurrency(used)}
+                            </td>
+                            <td
+                              className={`py-3.5 px-5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                                isActive
+                                  ? 'text-naturals-700'
+                                  : balance === 0
+                                  ? 'text-slate-600'
+                                  : 'text-amber-700'
+                              }`}
+                            >
+                              {formatCurrency(balance)}
+                            </td>
+                            <td className="py-3.5 px-5 whitespace-nowrap">
+                              <span
+                                className={`text-xs font-medium ${
+                                  isActive ? 'text-emerald-700' : 'text-slate-500'
+                                }`}
+                              >
+                                {isActive ? 'Active' : 'Closed'}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setHistoryPackage(pkg)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                                History
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </main>
+        ) : (
+          /* Main Focused Desk Workspace */
+          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-8 lg:py-10 print:py-0 print:px-0">
+            {statusBanner && (
           <div
             role="status"
             className="mb-6 px-4 py-3 bg-naturals-50 border border-naturals-200 rounded-lg flex items-center justify-between gap-3 text-sm text-naturals-900 print:hidden"
@@ -363,6 +741,37 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </button>
           </div>
         )}
+
+        {/* Today's Totals Strip */}
+        <section aria-label="Today's totals" className="mb-6 print:hidden">
+          <div className="grid grid-cols-1 sm:grid-cols-2 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="p-6 flex flex-col justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">
+                Total Package Value Today
+              </span>
+              <span className="font-display text-3xl font-semibold text-slate-900 tabular-nums tracking-tight">
+                {formatCurrency(todayStats.totalPackageValueToday)}
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                Amount received for new packages today · {todayStats.newPackagesCount}{' '}
+                {todayStats.newPackagesCount === 1 ? 'package' : 'packages'}
+              </span>
+            </div>
+
+            <div className="p-6 flex flex-col justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">
+                Total Service Value Today
+              </span>
+              <span className="font-display text-3xl font-semibold text-naturals-700 tabular-nums tracking-tight">
+                {formatCurrency(todayStats.totalServiceValueToday)}
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                Redeemed by existing &amp; new customers today · {todayStats.serviceEntriesCount}{' '}
+                {todayStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
+              </span>
+            </div>
+          </div>
+        </section>
 
         {/* Mobile Number Search Section */}
         <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 print:hidden">
@@ -417,140 +826,34 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             aria-label="Thermal balance service invoice"
             className="mt-6 flex flex-col items-center print:mt-0"
           >
-            {/* 80mm Thermal Receipt Sheet matching original Naturals POS receipt */}
-            <div className="thermal-receipt-sheet font-thermal w-full max-w-[340px] bg-white border border-slate-300 shadow-sm px-4 py-4 text-black text-[12px] leading-snug">
-              {/* Attached Salon Logo & Address Header */}
-              <div className="pb-2.5 border-b border-slate-900 text-center">
-                {!logoFailed ? (
-                  <div className="thermal-logo-wrap">
-                    <img
-                      src="/assets/aistudio/WhatsApp_Image_2026-12-16_at_5.25.25_PM_2d80160d.jpeg"
-                      alt="Naturals Madinaguda salon logo, address, GSTIN and phone"
-                      referrerPolicy="no-referrer"
-                      onError={() => setLogoFailed(true)}
-                      className="thermal-logo-img"
-                    />
-                  </div>
-                ) : (
-                  <div className="space-y-0.5 text-center font-semibold">
-                    <p className="text-lg font-bold tracking-tight lowercase">naturals</p>
-                    <p className="text-[11px] font-medium">
-                      India&apos;s No.1 hair and beauty salon
-                    </p>
-                    <p className="text-sm font-bold pt-1 tracking-wide">MADINAGUDA</p>
-                    <p className="text-[10.5px] leading-tight">
-                      PLOT NO.92, 3RD FLOOR, SPRING CHAMBERS, MADINAGUDA, HYDERABAD, 500049
-                    </p>
-                    <p className="text-[10.5px]">GSTIN: 36ACBFA9565H1Z6</p>
-                    <p className="text-[10.5px]">PHONE: 8885879444</p>
-                  </div>
-                )}
-              </div>
+            <ThermalInvoiceCard
+              invoice={invoiceSnapshot}
+              fallbackBranchName={session.branch}
+            />
 
-              {/* Customer Name & Phone (Uppercase POS style) */}
-              <div className="py-2.5 border-b border-slate-900 space-y-1 font-bold text-[12px]">
-                <p>NAME: {invoiceSnapshot.customerName.toUpperCase()}</p>
-                <p className="tabular-nums">PHONE: {invoiceSnapshot.customerMobileNo}</p>
-              </div>
-
-              {/* Package & Bill/Date Row */}
-              <div className="py-2.5 border-b border-dashed border-slate-600 space-y-1.5 font-semibold text-[11.5px]">
-                <p className="tabular-nums">
-                  PACKAGE: {invoiceSnapshot.packageName.toUpperCase()}
-                </p>
-                <div className="flex items-center justify-between gap-2 tabular-nums">
-                  <span>BILL NO: {invoiceSnapshot.receiptNo}</span>
-                  <span>
-                    DATE: {formatDateShort(`${invoiceSnapshot.date}T12:00:00`).toUpperCase()}
-                  </span>
-                </div>
-              </div>
-
-              {/* Invoice Title */}
-              <div className="py-2 border-b border-dashed border-slate-600 text-center">
-                <p className="text-[12px] font-bold tracking-wide">
-                  BALANCE SERVICE INVOICE
-                </p>
-              </div>
-
-              {/* Balance Breakdown */}
-              {invoiceSnapshot.actionType === 'updated' ? (
-                <>
-                  <div className="py-2.5 border-b border-slate-900 space-y-1.5 font-semibold text-[12px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span>PREVIOUS BALANCE:</span>
-                      <span className="tabular-nums">
-                        {formatCurrency(invoiceSnapshot.previousBalance)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span>TODAY SERVICES VALUE:</span>
-                      <span className="tabular-nums">
-                        {formatCurrency(invoiceSnapshot.latestServiceAmount)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="py-2.5 border-b border-slate-900 flex items-center justify-between gap-2 text-[14px] font-bold">
-                    <span>BALANCE SERVICES VALUE:</span>
-                    <span className="tabular-nums">
-                      {formatCurrency(invoiceSnapshot.balanceServicesValue)}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="py-2.5 border-b border-slate-900 font-semibold text-[11.5px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span>INITIAL SERVICES VALUE USED:</span>
-                      <span className="tabular-nums">
-                        {formatCurrency(invoiceSnapshot.servicesValueUsed)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="py-2.5 border-b border-slate-900 flex items-center justify-between gap-2 text-[14px] font-bold">
-                    <span>BALANCE SERVICES VALUE:</span>
-                    <span className="tabular-nums">
-                      {formatCurrency(invoiceSnapshot.balanceServicesValue)}
-                    </span>
-                  </div>
-                </>
-              )}
-
-              {invoiceSnapshot.balanceServicesValue < 0 && (
-                <div className="py-2 border-b border-slate-900 flex items-center justify-between gap-2 text-[12px] font-bold">
-                  <span>EXTRA AMOUNT TO COLLECT:</span>
-                  <span className="tabular-nums">
-                    {formatCurrency(Math.abs(invoiceSnapshot.balanceServicesValue))}
-                  </span>
-                </div>
-              )}
-
-              {invoiceSnapshot.balanceServicesValue <= 0 && (
-                <div className="py-2 border-b border-slate-900 text-center text-[12px] font-bold tracking-wide">
-                  *** PACKAGE CLOSED ***
-                </div>
-              )}
-
-              {/* Original Thermal Receipt Footer */}
-              <div className="pt-3 text-center space-y-1">
-                <p className="text-[12px] font-bold">THANK YOU VISIT AGAIN!</p>
-                <p className="text-[11px] font-semibold tracking-wider">
-                  --------*--------*--------
-                </p>
-              </div>
-            </div>
-
-            {/* Download Invoice & Return Actions */}
+            {/* Share Invoice Image via WhatsApp & Return Actions */}
             <div className="mt-4 w-full max-w-[340px] flex items-center justify-between gap-3 print:hidden">
-              <button
-                type="button"
-                onClick={handleDownloadInvoice}
-                disabled={isDownloadingPdf}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 disabled:opacity-70 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-wait"
-              >
-                <Download className="w-4 h-4" aria-hidden="true" />
-                {isDownloadingPdf ? 'Preparing Image...' : 'Download Invoice'}
-              </button>
+              {canNativeFileShare ? (
+                <button
+                  type="button"
+                  onClick={handleMobileShareWhatsApp}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  Share via WhatsApp
+                </button>
+              ) : (
+                <a
+                  href={buildWhatsAppChatUrl(invoiceSnapshot.customerMobileNo)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleShareWhatsApp}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  Share via WhatsApp
+                </a>
+              )}
 
               <button
                 type="button"
@@ -560,6 +863,10 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 Done
               </button>
             </div>
+
+            <p className="mt-2.5 w-full max-w-[340px] text-center text-[11px] text-slate-500 print:hidden">
+              {shareNote || 'Invoice saved in visit history for future reference.'}
+            </p>
           </section>
         )}
 
@@ -860,7 +1167,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </div>
           </section>
         )}
-      </main>
+          </main>
+        )}
+      </div>
 
       <ManagerAssignModal
         isOpen={isAssignModalOpen}
@@ -872,6 +1181,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
 
       <ServiceHistoryModal
         soldPackage={historyPackage}
+        branches={managerBranchesForHistory}
         onClose={() => setHistoryPackage(null)}
       />
     </div>

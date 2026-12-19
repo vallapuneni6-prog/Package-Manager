@@ -47,17 +47,18 @@
 }
 
 .thermal-logo-wrap {
-  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
 }
 
 .thermal-logo-img {
   display: block;
-  width: calc(100% + 10px);
-  max-width: none;
+  width: 78%;
+  max-width: 240px;
   height: auto;
-  margin: -3px -4px -7px -6px;
-  clip-path: inset(3px 4px 7px 6px);
-  mix-blend-mode: multiply;
+  margin: 0 auto;
+  background: transparent;
 }
 
 @media print {

@@ -4,19 +4,22 @@ import {
   fetchSoldPackageServices,
   OwnerPackageServiceDraft,
   OwnerUpdateSoldPackageInput,
-} from '../data/firestoreSalonStore';
+} from '../data/salonDataClient';
 import {
+  DEFAULT_BRANCH_ID,
+  DEFAULT_BRANCH_NAME,
   formatCurrency,
   formatDateShort,
   getTodayDateInputValue,
   normalizeMobile,
   parseDateToYmd,
 } from '../data/salonStore';
-import { SoldPackage } from '../types/salon';
+import { SalonBranch, SoldPackage } from '../types/salon';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
 
 interface OwnerEditPackageModalProps {
   soldPackage: SoldPackage | null;
+  branches?: SalonBranch[];
   onClose: () => void;
   onSave: (
     soldPackageId: string,
@@ -48,10 +51,12 @@ function formatSaveErrorMessage(err: unknown): string {
 
 export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
   soldPackage,
+  branches = [],
   onClose,
   onSave,
 }) => {
   const [receiptNo, setReceiptNo] = useState('');
+  const [branchId, setBranchId] = useState(DEFAULT_BRANCH_ID);
   const [customerName, setCustomerName] = useState('');
   const [mobileNo, setMobileNo] = useState('');
   const [payInput, setPayInput] = useState('');
@@ -77,6 +82,7 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
       parseDateToYmd(soldPackage.assignedAt) || getTodayDateInputValue();
 
     setReceiptNo(soldPackage.receiptNo);
+    setBranchId(soldPackage.branchId || branches[0]?.id || DEFAULT_BRANCH_ID);
     setCustomerName(soldPackage.customerName);
     setMobileNo(soldPackage.customerMobileNo);
     setPayInput(String(soldPackage.packageValue));
@@ -225,6 +231,13 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
       });
     }
 
+    const selectedBranch = branches.find((b) => b.id === branchId);
+    const resolvedBranchId = selectedBranch?.id || branchId || DEFAULT_BRANCH_ID;
+    const resolvedBranchName =
+      selectedBranch?.name ||
+      (soldPackage.branchId === resolvedBranchId ? soldPackage.branchName : undefined) ||
+      DEFAULT_BRANCH_NAME;
+
     setIsSaving(true);
     setError('');
     try {
@@ -235,6 +248,8 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
         packageValue: payAmount,
         serviceValue: getAmount,
         assignedDate,
+        branchId: resolvedBranchId,
+        branchName: resolvedBranchName,
         services: preparedServices,
       });
       onClose();
@@ -294,6 +309,32 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
                 className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700"
               >
                 {error}
+              </div>
+            )}
+
+            {branches.length > 0 && (
+              <div>
+                <label
+                  htmlFor="edit-pkg-branch"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Salon Branch
+                </label>
+                <select
+                  id="edit-pkg-branch"
+                  value={branchId}
+                  onChange={(e) => {
+                    setBranchId(e.target.value);
+                    if (error) setError('');
+                  }}
+                  className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

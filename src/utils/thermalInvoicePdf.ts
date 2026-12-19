@@ -11,12 +11,40 @@ export interface ThermalInvoiceData {
   latestServiceAmount: number;
   date: string;
   actionType: 'assigned' | 'updated';
+  branchId?: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  branchGstin?: string;
 }
 
-const SALON_LOGO_URL =
-  '/assets/aistudio/WhatsApp_Image_2026-12-16_at_5.25.25_PM_2d80160d.jpeg';
+export const SALON_LOGO_URL =
+  '/assets/aistudio/557e7f2d12f299560f52b472f805a5c4_f9b9f4ec.jpg';
 
 const THERMAL_FONT = '"Noto Sans Mono", ui-monospace, SFMono-Regular, monospace';
+
+export function formatBranchTitle(branchName?: string): string {
+  return (branchName || '')
+    .replace(/^naturals[\s·\-]+/i, '')
+    .trim()
+    .toUpperCase();
+}
+
+export function formatWhatsAppPhone(mobileNo: string): string {
+  const digits = (mobileNo || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `91${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+/** Opens the customer's WhatsApp chat window directly with NO text message so the user sends the image. */
+export function buildWhatsAppChatUrl(mobileNo: string): string {
+  const waPhone = formatWhatsAppPhone(mobileNo);
+  return waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
+}
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -26,6 +54,91 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+let cachedCleanLogoDataUrl: string | null = null;
+
+/**
+ * Converts the Naturals logo into crisp black ink on a completely transparent
+ * background (eliminating any JPEG grayshade background).
+ */
+export function createMonochromeLogoCanvas(
+  img: HTMLImageElement,
+  targetWidth: number,
+  targetHeight: number,
+  transparentBg = true
+): HTMLCanvasElement {
+  const offscreen = document.createElement('canvas');
+  offscreen.width = targetWidth;
+  offscreen.height = targetHeight;
+  const oCtx = offscreen.getContext('2d');
+  if (!oCtx) return offscreen;
+
+  if (!transparentBg) {
+    oCtx.fillStyle = '#ffffff';
+    oCtx.fillRect(0, 0, targetWidth, targetHeight);
+  }
+  oCtx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+  try {
+    const imageData = oCtx.getImageData(0, 0, targetWidth, targetHeight);
+    const px = imageData.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const r = px[i];
+      const g = px[i + 1];
+      const b = px[i + 2];
+      // Perceptual luminance
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      // Treat near-white and light-gray JPEG compression noise as pure white/transparent
+      if (lum >= 210) {
+        px[i] = 255;
+        px[i + 1] = 255;
+        px[i + 2] = 255;
+        px[i + 3] = transparentBg ? 0 : 255;
+      } else if (lum <= 165) {
+        // Pure solid thermal black ink
+        px[i] = 0;
+        px[i + 1] = 0;
+        px[i + 2] = 0;
+        px[i + 3] = 255;
+      } else {
+        // Smooth anti-aliased edge between 165..210
+        const inkStrength = 1 - (lum - 165) / (210 - 165);
+        if (transparentBg) {
+          px[i] = 0;
+          px[i + 1] = 0;
+          px[i + 2] = 0;
+          px[i + 3] = Math.round(inkStrength * 255);
+        } else {
+          const val = Math.round((1 - inkStrength) * 255);
+          px[i] = val;
+          px[i + 1] = val;
+          px[i + 2] = val;
+          px[i + 3] = 255;
+        }
+      }
+    }
+    oCtx.putImageData(imageData, 0, 0);
+  } catch {
+    // Keep drawn image if pixel access is restricted
+  }
+
+  return offscreen;
+}
+
+export async function getPureBlackLogoDataUrl(): Promise<string | null> {
+  if (cachedCleanLogoDataUrl) return cachedCleanLogoDataUrl;
+  const img = await loadImage(SALON_LOGO_URL);
+  if (!img || img.naturalWidth < 20 || img.naturalHeight < 20) return null;
+  const maxWidth = 640;
+  const height = Math.round((maxWidth * img.naturalHeight) / img.naturalWidth);
+  const canvas = createMonochromeLogoCanvas(img, maxWidth, height, true);
+  try {
+    cachedCleanLogoDataUrl = canvas.toDataURL('image/png');
+    return cachedCleanLogoDataUrl;
+  } catch {
+    return null;
+  }
 }
 
 function drawSolidLine(
@@ -88,9 +201,17 @@ function drawKeyValueRow(
   ctx.fillText(value, xRight, y);
 }
 
-export async function downloadThermalInvoiceImage(
+export function buildInvoiceFileName(data: ThermalInvoiceData): string {
+  const safeCustomerName = data.customerName
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return `${data.receiptNo}_${safeCustomerName || 'Customer'}_Invoice.png`;
+}
+
+export async function renderThermalInvoiceBlob(
   data: ThermalInvoiceData
-): Promise<void> {
+): Promise<Blob | null> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
       await document.fonts.ready;
@@ -106,48 +227,92 @@ export async function downloadThermalInvoiceImage(
   const contentWidth = logicalWidth - padX * 2;
   const rightX = logicalWidth - padX;
 
-  let logoDrawHeight = 128;
-  let cropX = 0;
-  let cropY = 0;
-  let cropW = 0;
-  let cropH = 0;
-
+  const logoDrawWidth = Math.round(contentWidth * 0.78);
+  let logoDrawHeight = 56;
   if (logoImg && logoImg.naturalWidth > 20 && logoImg.naturalHeight > 20) {
-    cropX = 6;
-    cropY = 3;
-    cropW = logoImg.naturalWidth - 10;
-    cropH = logoImg.naturalHeight - 10;
-    logoDrawHeight = Math.round((contentWidth * cropH) / cropW);
+    logoDrawHeight = Math.round(
+      (logoDrawWidth * logoImg.naturalHeight) / logoImg.naturalWidth
+    );
   }
+  const logoDrawX = Math.round((logicalWidth - logoDrawWidth) / 2);
+
+  const branchTitle = formatBranchTitle(data.branchName);
+
+  const branchAddressLines: string[] = [];
+  const rawAddr = (data.branchAddress || '').trim().toUpperCase();
+  if (rawAddr) {
+    const words = rawAddr.split(/\s+/);
+    let line = '';
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (candidate.length > 38 && line) {
+        branchAddressLines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) branchAddressLines.push(line);
+  }
+
+  const gstinText = (data.branchGstin || '').trim().toUpperCase();
+  const phoneText = (data.branchPhone || '').trim();
+  const metaLines: string[] = [];
+  if (gstinText && phoneText) {
+    const combined = `GSTIN: ${gstinText} | PHONE: ${phoneText}`;
+    if (combined.length <= 42) {
+      metaLines.push(combined);
+    } else {
+      metaLines.push(`GSTIN: ${gstinText}`);
+      metaLines.push(`PHONE: ${phoneText}`);
+    }
+  } else if (gstinText) {
+    metaLines.push(`GSTIN: ${gstinText}`);
+  } else if (phoneText) {
+    metaLines.push(`PHONE: ${phoneText}`);
+  }
+
+  const logoSectionHeight =
+    logoImg && logoImg.naturalWidth > 20 && logoImg.naturalHeight > 20
+      ? logoDrawHeight + 10
+      : 24 + 20;
+
+  const detailsHeight =
+    (branchTitle ? 20 : 0) +
+    branchAddressLines.length * 15 +
+    metaLines.length * 15 +
+    (branchTitle || branchAddressLines.length > 0 || metaLines.length > 0 ? 10 : 0);
+
+  const headerBlockHeight = logoSectionHeight + detailsHeight;
 
   const hasExtraToCollect = data.balanceServicesValue < 0;
   const isPackageClosed = data.balanceServicesValue <= 0;
 
   let y = 16;
-  y += logoDrawHeight + 10; // Header + gap
-  y += 12; // Solid line + gap
-  y += 22 + 22 + 6; // NAME + PHONE
-  y += 12; // Solid line + gap
-  y += 22 + 12; // PACKAGE + gap
-  y += 22 + 6; // BILL NO + DATE
-  y += 12; // Dashed line + gap
-  y += 22; // BALANCE SERVICE INVOICE heading
-  y += 12; // Dashed line + gap
+  y += headerBlockHeight;
+  y += 12;
+  y += 22 + 22 + 6;
+  y += 12;
+  y += 22 + 12;
+  y += 22 + 6;
+  y += 12;
+  y += 22;
+  y += 12;
   if (data.actionType === 'updated') {
-    y += 22 + 22 + 8; // PREVIOUS BALANCE + TODAY SERVICES VALUE
+    y += 22 + 22 + 8;
   } else {
-    y += 22 + 8; // INITIAL SERVICES VALUE USED
+    y += 22 + 8;
   }
-  y += 12; // Solid line + gap
-  y += 26 + 8; // BALANCE SERVICES VALUE
-  y += 14; // Solid line + gap
+  y += 12;
+  y += 26 + 8;
+  y += 14;
   if (hasExtraToCollect) {
-    y += 22 + 12; // EXTRA AMOUNT TO COLLECT + Solid line + gap
+    y += 22 + 12;
   }
   if (isPackageClosed) {
-    y += 22 + 12; // *** PACKAGE CLOSED *** + Solid line + gap
+    y += 22 + 12;
   }
-  y += 20 + 20 + 14; // THANK YOU VISIT AGAIN! + --------*--------*-------- + bottom margin
+  y += 20 + 20 + 14;
 
   const logicalHeight = y;
   const scale = 3;
@@ -157,30 +322,26 @@ export async function downloadThermalInvoiceImage(
   canvas.height = logicalHeight * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    throw new Error('Unable to initialize canvas for invoice export.');
+    return null;
   }
 
   ctx.scale(scale, scale);
 
-  // Crisp white thermal paper background
+  // Pure white thermal receipt background
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
   let curY = 16;
 
-  // 1. Salon Header (cropped logo image or fallback text)
-  if (logoImg && cropW > 0 && cropH > 0) {
-    ctx.drawImage(
+  // 1. Shared Pure Black Naturals Logo (transparent bg, zero grayshade) + Dynamic Branch Details
+  if (logoImg && logoImg.naturalWidth > 20 && logoImg.naturalHeight > 20) {
+    const bwLogo = createMonochromeLogoCanvas(
       logoImg,
-      cropX,
-      cropY,
-      cropW,
-      cropH,
-      padX,
-      curY,
-      contentWidth,
-      logoDrawHeight
+      logoDrawWidth * scale,
+      logoDrawHeight * scale,
+      true
     );
+    ctx.drawImage(bwLogo, logoDrawX, curY, logoDrawWidth, logoDrawHeight);
     curY += logoDrawHeight + 10;
   } else {
     ctx.textAlign = 'center';
@@ -192,22 +353,33 @@ export async function downloadThermalInvoiceImage(
     ctx.font = `500 11px ${THERMAL_FONT}`;
     ctx.fillText("India's No.1 hair and beauty salon", logicalWidth / 2, curY);
     curY += 20;
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#000000';
+  if (branchTitle) {
     ctx.font = `700 14px ${THERMAL_FONT}`;
-    ctx.fillText('MADINAGUDA', logicalWidth / 2, curY);
+    ctx.fillText(branchTitle, logicalWidth / 2, curY);
     curY += 20;
-    ctx.font = `600 10.5px ${THERMAL_FONT}`;
-    ctx.fillText('PLOT NO.92, 3RD FLOOR, SPRING CHAMBERS,', logicalWidth / 2, curY);
+  }
+  ctx.font = `600 10.5px ${THERMAL_FONT}`;
+  for (const addrLine of branchAddressLines) {
+    ctx.fillText(addrLine, logicalWidth / 2, curY);
     curY += 15;
-    ctx.fillText('MADINAGUDA, HYDERABAD, 500049', logicalWidth / 2, curY);
-    curY += 16;
-    ctx.fillText('GSTIN: 36ACBFA9565H1Z6 | PHONE: 8885879444', logicalWidth / 2, curY);
-    curY += 25;
+  }
+  for (const metaLine of metaLines) {
+    ctx.fillText(metaLine, logicalWidth / 2, curY);
+    curY += 15;
+  }
+  if (branchTitle || branchAddressLines.length > 0 || metaLines.length > 0) {
+    curY += 10;
   }
 
   drawSolidLine(ctx, padX, rightX, curY);
   curY += 12;
 
-  // 2. Customer Block (NAME & PHONE matching original receipt)
+  // 2. Customer Block
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#000000';
@@ -283,7 +455,7 @@ export async function downloadThermalInvoiceImage(
   drawSolidLine(ctx, padX, rightX, curY);
   curY += 12;
 
-  // 6. Prominent Balance Services Value Row (matching TOTAL AMOUNT row)
+  // 6. Balance Services Value Row
   drawKeyValueRow(
     ctx,
     padX,
@@ -326,7 +498,7 @@ export async function downloadThermalInvoiceImage(
     curY += 2;
   }
 
-  // 7. Original Receipt Footer
+  // 7. Footer
   ctx.textAlign = 'center';
   ctx.fillStyle = '#000000';
   ctx.font = `700 12px ${THERMAL_FONT}`;
@@ -335,33 +507,131 @@ export async function downloadThermalInvoiceImage(
   ctx.font = `600 11px ${THERMAL_FONT}`;
   ctx.fillText('--------*--------*--------', logicalWidth / 2, curY);
 
-  const safeCustomerName = data.customerName
-    .trim()
-    .replace(/[^a-zA-Z0-9]+/g, '_')
-    .replace(/^_|_$/g, '');
-  const fileName = `${data.receiptNo}_${safeCustomerName || 'Customer'}_Invoice.png`;
-
-  await new Promise<void>((resolve) => {
-    canvas.toBlob((blob) => {
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } else {
-        const dataUrl = canvas.toDataURL('image/png', 1.0);
-        const link = document.createElement('a');
-        link.href = dataUrl;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-      }
-      resolve();
-    }, 'image/png');
+  return new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), 'image/png');
   });
+}
+
+function triggerTempBlobDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export interface WhatsAppImageShareResult {
+  mode: 'native-share' | 'clipboard-and-chat' | 'file-and-chat' | 'error';
+  message: string;
+}
+
+/**
+ * Shares the thermal invoice strictly as a PNG image (never text).
+ * - On mobile devices supporting Web Share Level 2, shares the PNG image file directly.
+ * - On desktop browsers (where wa.me cannot attach files via URL), copies the PNG image
+ *   to the clipboard (or saves the PNG file if clipboard image write is unavailable) and
+ *   opens the customer's empty WhatsApp chat window directly so the image can be pasted/attached.
+ */
+export async function shareInvoiceImageOnWhatsApp(
+  data: ThermalInvoiceData
+): Promise<WhatsAppImageShareResult> {
+  const blob = await renderThermalInvoiceBlob(data);
+  if (!blob) {
+    return {
+      mode: 'error',
+      message: 'Unable to generate invoice image. Please try again.',
+    };
+  }
+
+  const fileName = buildInvoiceFileName(data);
+  const imageFile = new File([blob], fileName, { type: 'image/png' });
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  // Mobile native share sends the actual PNG image file with no text
+  if (
+    isMobile &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [imageFile] })
+  ) {
+    try {
+      await navigator.share({ files: [imageFile] });
+      return {
+        mode: 'native-share',
+        message: 'Invoice image shared.',
+      };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {
+          mode: 'native-share',
+          message: 'Share cancelled.',
+        };
+      }
+      // Fall through to clipboard + chat fallback
+    }
+  }
+
+  // Copy PNG image directly to clipboard so user can press Ctrl+V in the WhatsApp chat
+  let copiedImage = false;
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard?.write &&
+    typeof ClipboardItem !== 'undefined'
+  ) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      copiedImage = true;
+    } catch {
+      copiedImage = false;
+    }
+  }
+
+  if (!copiedImage) {
+    triggerTempBlobDownload(blob, fileName);
+  }
+
+  // On click handlers tied to an <a> tag, navigation to wa.me/<phone> (NO text) opens natively.
+  return copiedImage
+    ? {
+        mode: 'clipboard-and-chat',
+        message:
+          'Invoice image copied & WhatsApp chat opened. Press Ctrl+V (Paste) in the chat to send the image.',
+      }
+    : {
+        mode: 'file-and-chat',
+        message:
+          'Invoice PNG prepared & WhatsApp chat opened. Attach the saved image in the chat to send it.',
+      };
+}
+
+/**
+ * Copies the PNG image in the background immediately when clicking an <a href={wa.me}>
+ * link so desktop browsers open the customer chat window without blocking popups.
+ */
+export async function copyInvoiceImageOnly(
+  data: ThermalInvoiceData
+): Promise<'copied' | 'downloaded' | 'failed'> {
+  const blob = await renderThermalInvoiceBlob(data);
+  if (!blob) return 'failed';
+
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard?.write &&
+    typeof ClipboardItem !== 'undefined'
+  ) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return 'copied';
+    } catch {
+      // Fall back to saving PNG so user can attach it
+    }
+  }
+
+  triggerTempBlobDownload(blob, buildInvoiceFileName(data));
+  return 'downloaded';
 }

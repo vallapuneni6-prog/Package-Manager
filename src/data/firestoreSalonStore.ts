@@ -10,32 +10,47 @@ import {
   query,
   runTransaction,
   setDoc,
+  updateDoc,
+  where,
   writeBatch,
   WriteBatch,
 } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import {
   auth,
+  CRUD_OWNER_USERNAME,
   db,
   emailToManagerId,
+  emailToUsername,
   handleFirestoreError,
   hashPasscode,
+  isValidUsername,
+  normalizeUsername,
   OperationType,
   OWNER_EMAIL,
   provisionEmailPasswordAccount,
+  SUPER_OWNER_EMAIL,
+  SUPER_OWNER_USERNAME,
+  usernameToAuthEmail,
 } from '../firebase';
 import {
   Customer,
   ManagerAccount,
   OwnerAccount,
   PackageTemplate,
+  SalonBranch,
   SoldPackage,
   SoldServiceItem,
 } from '../types/salon';
 import {
+  DEFAULT_BRANCH_ID,
+  DEFAULT_BRANCH_NAME,
   formatDateShort,
+  formatPackagePayGetLabel,
   getNextReceiptNo,
   ImportedPackageInput,
+  makeBranchCustomerId,
+  makeBranchId,
   normalizeMobile,
   parseDateToYmd,
   sumServicesTotal,
@@ -63,12 +78,26 @@ function resolveActorName(actorName?: string): string {
   return (cleaned || 'Staff').slice(0, 120);
 }
 
+export interface BranchRef {
+  id: string;
+  name: string;
+  code?: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+}
+
 export interface StaffAccessResolution {
   isAuthorized: boolean;
   isOwner: boolean;
+  isSuperOwner: boolean;
+  isCrudOwner: boolean;
   isManager: boolean;
   ownerAccount: OwnerAccount | null;
   managerAccount: ManagerAccount | null;
+  branchId: string;
+  branchName: string;
+  branchDetails: SalonBranch | null;
 }
 
 export async function resolveStaffAccess(user: User): Promise<StaffAccessResolution> {
@@ -77,30 +106,51 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     return {
       isAuthorized: false,
       isOwner: false,
+      isSuperOwner: false,
+      isCrudOwner: false,
       isManager: false,
       ownerAccount: null,
       managerAccount: null,
+      branchId: DEFAULT_BRANCH_ID,
+      branchName: DEFAULT_BRANCH_NAME,
+      branchDetails: null,
     };
   }
 
   const isPasswordProvider = user.providerData.some(
     (p) => p.providerId === 'password'
   );
+  const cleanUsername = emailToUsername(cleanEmail);
   const accountKey = emailToManagerId(cleanEmail);
+  const isCrudOwnerEmail =
+    cleanEmail === OWNER_EMAIL || cleanUsername === CRUD_OWNER_USERNAME;
+  const isSuperOwnerEmail =
+    cleanEmail === SUPER_OWNER_EMAIL ||
+    cleanUsername === SUPER_OWNER_USERNAME ||
+    isCrudOwnerEmail;
 
-  // 1. Check registered Owner accounts (/owners/{emailKey})
+  // 1. Check registered Owner accounts (/owners/{accountKey})
   const ownerPath = `owners/${accountKey}`;
   try {
     const ownerSnap = await getDoc(doc(db, 'owners', accountKey));
     if (ownerSnap.exists()) {
-      const data = ownerSnap.data() as OwnerAccount;
+      const raw = ownerSnap.data() as Partial<OwnerAccount> & { email: string };
+      const data: OwnerAccount = {
+        ...(raw as OwnerAccount),
+        username: raw.username ? normalizeUsername(raw.username) : emailToUsername(raw.email || ownerSnap.id),
+      };
       if (user.emailVerified || (isPasswordProvider && data.authUid === user.uid)) {
         return {
           isAuthorized: true,
           isOwner: true,
+          isSuperOwner: isSuperOwnerEmail,
+          isCrudOwner: isCrudOwnerEmail,
           isManager: true,
           ownerAccount: data,
           managerAccount: null,
+          branchId: DEFAULT_BRANCH_ID,
+          branchName: 'All Branches',
+          branchDetails: null,
         };
       }
     }
@@ -108,14 +158,19 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     handleFirestoreError(error, OperationType.GET, ownerPath);
   }
 
-  // 2. Bootstrapped primary owner email
-  if (user.emailVerified && cleanEmail === OWNER_EMAIL) {
+  // 2. Bootstrapped owner emails (vallapuneni@live.com and vallapuneni6@gmail.com)
+  if (user.emailVerified && (cleanEmail === OWNER_EMAIL || cleanEmail === SUPER_OWNER_EMAIL)) {
     return {
       isAuthorized: true,
       isOwner: true,
+      isSuperOwner: isSuperOwnerEmail,
+      isCrudOwner: isCrudOwnerEmail,
       isManager: true,
       ownerAccount: null,
       managerAccount: null,
+      branchId: DEFAULT_BRANCH_ID,
+      branchName: 'All Branches',
+      branchDetails: null,
     };
   }
 
@@ -128,9 +183,14 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
         return {
           isAuthorized: true,
           isOwner: true,
+          isSuperOwner: isSuperOwnerEmail,
+          isCrudOwner: isCrudOwnerEmail,
           isManager: true,
           ownerAccount: null,
           managerAccount: null,
+          branchId: DEFAULT_BRANCH_ID,
+          branchName: 'All Branches',
+          branchDetails: null,
         };
       }
     } catch (error) {
@@ -138,19 +198,43 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
     }
   }
 
-  // 4. Registered Manager accounts (/managers/{emailKey})
+  // 4. Registered Manager accounts (/managers/{accountKey})
   const managerPath = `managers/${accountKey}`;
   try {
     const mgrSnap = await getDoc(doc(db, 'managers', accountKey));
     if (mgrSnap.exists()) {
-      const data = mgrSnap.data() as ManagerAccount;
+      const raw = mgrSnap.data() as Partial<ManagerAccount> & { email: string };
+      const data: ManagerAccount = {
+        ...(raw as ManagerAccount),
+        username: raw.username ? normalizeUsername(raw.username) : emailToUsername(raw.email || mgrSnap.id),
+      };
       if (user.emailVerified || (isPasswordProvider && data.authUid === user.uid)) {
+        const resolvedBranchId = data.branchId?.trim() || DEFAULT_BRANCH_ID;
+        let resolvedBranchName = data.branchName?.trim() || DEFAULT_BRANCH_NAME;
+        let branchDetails: SalonBranch | null = null;
+        try {
+          const branchSnap = await getDoc(doc(db, 'branches', resolvedBranchId));
+          if (branchSnap.exists()) {
+            branchDetails = {
+              ...(branchSnap.data() as SalonBranch),
+              id: branchSnap.id,
+            };
+            resolvedBranchName = branchDetails.name || resolvedBranchName;
+          }
+        } catch {
+          // Branch doc may not be created yet; fall back to manager doc fields
+        }
         return {
           isAuthorized: true,
           isOwner: false,
+          isSuperOwner: false,
+          isCrudOwner: false,
           isManager: true,
           ownerAccount: null,
           managerAccount: data,
+          branchId: resolvedBranchId,
+          branchName: resolvedBranchName,
+          branchDetails,
         };
       }
     }
@@ -161,22 +245,66 @@ export async function resolveStaffAccess(user: User): Promise<StaffAccessResolut
   return {
     isAuthorized: false,
     isOwner: false,
+    isSuperOwner: false,
+    isCrudOwner: false,
     isManager: false,
     ownerAccount: null,
     managerAccount: null,
+    branchId: DEFAULT_BRANCH_ID,
+    branchName: DEFAULT_BRANCH_NAME,
+    branchDetails: null,
   };
+}
+
+export function subscribeBranches(
+  onData: (items: SalonBranch[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'branches';
+  const q = query(collection(db, path), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows = snapshot.docs
+        .map((d) => ({
+          ...(d.data() as SalonBranch),
+          id: d.id,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      onData(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
+    }
+  );
 }
 
 export function subscribeSoldPackages(
   onData: (items: SoldPackage[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  branchId?: string
 ): () => void {
   const path = 'soldPackages';
-  const q = query(
-    collection(db, path),
-    orderBy('assignedAt', 'desc'),
-    limit(SUBSCRIPTION_LIMIT)
-  );
+  // Avoid combining where() + orderBy() so no composite index is required
+  const q = branchId
+    ? query(
+        collection(db, path),
+        where('branchId', '==', branchId),
+        limit(SUBSCRIPTION_LIMIT)
+      )
+    : query(
+        collection(db, path),
+        orderBy('assignedAt', 'desc'),
+        limit(SUBSCRIPTION_LIMIT)
+      );
   return onSnapshot(
     q,
     (snapshot) => {
@@ -192,6 +320,13 @@ export function subscribeSoldPackages(
           services: Array.isArray(data.services) ? data.services : [],
         };
       });
+      if (branchId) {
+        rows.sort((a, b) => {
+          const timeA = new Date(a.assignedAt).getTime() || 0;
+          const timeB = new Date(b.assignedAt).getTime() || 0;
+          return timeB - timeA;
+        });
+      }
       onData(rows);
     },
     (error) => {
@@ -210,10 +345,17 @@ export function subscribeSoldPackages(
 
 export function subscribeCustomers(
   onData: (items: Customer[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  branchId?: string
 ): () => void {
   const path = 'customers';
-  const q = query(collection(db, path), limit(SUBSCRIPTION_LIMIT));
+  const q = branchId
+    ? query(
+        collection(db, path),
+        where('branchId', '==', branchId),
+        limit(SUBSCRIPTION_LIMIT)
+      )
+    : query(collection(db, path), limit(SUBSCRIPTION_LIMIT));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -279,10 +421,16 @@ export function subscribeManagers(
   return onSnapshot(
     q,
     (snapshot) => {
-      const rows = snapshot.docs.map((d) => ({
-        ...(d.data() as ManagerAccount),
-        id: d.id,
-      }));
+      const rows = snapshot.docs.map((d) => {
+        const raw = d.data() as Partial<ManagerAccount> & { email: string };
+        return {
+          ...(raw as ManagerAccount),
+          id: d.id,
+          username: raw.username
+            ? normalizeUsername(raw.username)
+            : emailToUsername(raw.email || d.id),
+        };
+      });
       onData(rows);
     },
     (error) => {
@@ -312,10 +460,16 @@ export function subscribeOwners(
   return onSnapshot(
     q,
     (snapshot) => {
-      const rows = snapshot.docs.map((d) => ({
-        ...(d.data() as OwnerAccount),
-        id: d.id,
-      }));
+      const rows = snapshot.docs.map((d) => {
+        const raw = d.data() as Partial<OwnerAccount> & { email: string };
+        return {
+          ...(raw as OwnerAccount),
+          id: d.id,
+          username: raw.username
+            ? normalizeUsername(raw.username)
+            : emailToUsername(raw.email || d.id),
+        };
+      });
       onData(rows);
     },
     (error) => {
@@ -367,22 +521,116 @@ export async function fetchSoldPackagesWithServices(
   return populated;
 }
 
+export async function createBranchInFirestore(payload: {
+  id?: string;
+  name: string;
+  code?: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+}): Promise<SalonBranch> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const branchName = payload.name.trim().slice(0, 120);
+  if (!branchName) {
+    throw new Error('Enter a valid branch name.');
+  }
+  const branchId = (payload.id?.trim() || makeBranchId(branchName)).slice(0, 120);
+  const path = `branches/${branchId}`;
+  const docData: SalonBranch = {
+    id: branchId,
+    name: branchName,
+    code: (payload.code?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || '').slice(0, 16),
+    address: (payload.address?.trim() || '').slice(0, 300),
+    phone: (payload.phone?.trim() || '').slice(0, 20),
+    gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
+    createdAt: new Date().toISOString(),
+    createdBy: uid,
+  };
+
+  try {
+    await setDoc(doc(db, 'branches', branchId), docData);
+    return docData;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBranchInFirestore(
+  branchId: string,
+  payload: {
+    name: string;
+    code?: string;
+    address?: string;
+    phone?: string;
+    gstin?: string;
+  }
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const branchName = payload.name.trim().slice(0, 120);
+  if (!branchName) {
+    throw new Error('Enter a valid branch name.');
+  }
+  const path = `branches/${branchId}`;
+  try {
+    await updateDoc(doc(db, 'branches', branchId), {
+      name: branchName,
+      code: (payload.code?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || '').slice(0, 16),
+      address: (payload.address?.trim() || '').slice(0, 300),
+      phone: (payload.phone?.trim() || '').slice(0, 20),
+      gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
+      updatedAt: new Date().toISOString(),
+      updatedBy: uid,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBranchInFirestore(branchId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+  const path = `branches/${branchId}`;
+  try {
+    await deleteDoc(doc(db, 'branches', branchId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function createManagerInFirestore(payload: {
   name: string;
   mobileNo: string;
-  email: string;
+  username: string;
   password: string;
+  branchId?: string;
+  branchName?: string;
 }): Promise<ManagerAccount> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error('Authentication required.');
   }
 
-  const cleanEmail = payload.email.trim().toLowerCase();
-  const managerId = emailToManagerId(cleanEmail);
+  const cleanUsername = normalizeUsername(payload.username);
+  if (!isValidUsername(cleanUsername)) {
+    throw new Error('Username must be 3–32 characters using letters, numbers, _ or - only.');
+  }
+  const authEmail = usernameToAuthEmail(cleanUsername);
+  const managerId = emailToManagerId(authEmail);
   const path = `managers/${managerId}`;
-  const authUid = await provisionEmailPasswordAccount(cleanEmail, payload.password, 'manager');
+  const authUid = await provisionEmailPasswordAccount(authEmail, payload.password, 'manager');
   const passcodeHash = await hashPasscode(payload.password);
+  const branchId = (payload.branchId?.trim() || DEFAULT_BRANCH_ID).slice(0, 120);
+  const branchName = (payload.branchName?.trim() || DEFAULT_BRANCH_NAME).slice(0, 120);
 
   const docData: ManagerAccount & {
     authUid: string;
@@ -392,7 +640,10 @@ export async function createManagerInFirestore(payload: {
     id: managerId,
     name: payload.name.trim(),
     mobileNo: normalizeMobile(payload.mobileNo),
-    email: cleanEmail,
+    username: cleanUsername,
+    email: authEmail,
+    branchId,
+    branchName,
     authUid,
     passcodeHash,
     createdAt: new Date().toISOString(),
@@ -407,10 +658,29 @@ export async function createManagerInFirestore(payload: {
   }
 }
 
+export async function updateManagerBranchInFirestore(
+  managerId: string,
+  branch: BranchRef
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+  const path = `managers/${managerId}`;
+  try {
+    await updateDoc(doc(db, 'managers', managerId), {
+      branchId: branch.id,
+      branchName: branch.name.slice(0, 120),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function createOwnerInFirestore(payload: {
   name: string;
   mobileNo: string;
-  email: string;
+  username: string;
   password: string;
 }): Promise<OwnerAccount> {
   const uid = auth.currentUser?.uid;
@@ -418,10 +688,14 @@ export async function createOwnerInFirestore(payload: {
     throw new Error('Authentication required.');
   }
 
-  const cleanEmail = payload.email.trim().toLowerCase();
-  const ownerId = emailToManagerId(cleanEmail);
+  const cleanUsername = normalizeUsername(payload.username);
+  if (!isValidUsername(cleanUsername)) {
+    throw new Error('Username must be 3–32 characters using letters, numbers, _ or - only.');
+  }
+  const authEmail = usernameToAuthEmail(cleanUsername);
+  const ownerId = emailToManagerId(authEmail);
   const path = `owners/${ownerId}`;
-  const authUid = await provisionEmailPasswordAccount(cleanEmail, payload.password, 'owner');
+  const authUid = await provisionEmailPasswordAccount(authEmail, payload.password, 'owner');
   const passcodeHash = await hashPasscode(payload.password);
 
   const docData: OwnerAccount & {
@@ -432,7 +706,8 @@ export async function createOwnerInFirestore(payload: {
     id: ownerId,
     name: payload.name.trim(),
     mobileNo: normalizeMobile(payload.mobileNo),
-    email: cleanEmail,
+    username: cleanUsername,
+    email: authEmail,
     authUid,
     passcodeHash,
     createdAt: new Date().toISOString(),
@@ -470,6 +745,7 @@ export async function quickAssignPackageInFirestore(
     servicesValue: number;
     date: string;
     actorName?: string;
+    branch?: BranchRef;
   }
 ): Promise<{ receiptNo: string; soldId: string }> {
   const uid = auth.currentUser?.uid;
@@ -477,13 +753,20 @@ export async function quickAssignPackageInFirestore(
     throw new Error('Authentication required.');
   }
 
+  const branchId = (payload.branch?.id?.trim() || DEFAULT_BRANCH_ID).slice(0, 120);
+  const branchName = (payload.branch?.name?.trim() || DEFAULT_BRANCH_NAME).slice(0, 120);
+  const branchCode = payload.branch?.code?.trim() || 'SLN';
+
   const actorName = resolveActorName(payload.actorName);
   const normalizedMobile = normalizeMobile(payload.customerMobileNo);
-  const customerId = normalizedMobile;
+  const customerId = makeBranchCustomerId(branchId, normalizedMobile);
   const cleanName = payload.customerName.trim();
   const pkgId = `pkg_${Math.round(payload.payAmount)}_${Math.round(payload.getAmount)}`;
   const soldId = makeId('sold');
-  const receiptNo = getNextReceiptNo(existingSoldPackages);
+  const branchSold = existingSoldPackages.filter(
+    (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branchId
+  );
+  const receiptNo = getNextReceiptNo(branchSold, branchCode);
   const nowIso = new Date().toISOString();
   const assignedAt = payload.date
     ? new Date(`${payload.date}T12:00:00`).toISOString()
@@ -515,6 +798,8 @@ export async function quickAssignPackageInFirestore(
       id: customerId,
       mobileNo: normalizedMobile,
       name: cleanName,
+      branchId,
+      branchName,
       createdAt: nowIso,
       createdBy: uid,
     });
@@ -537,6 +822,8 @@ export async function quickAssignPackageInFirestore(
   batch.set(soldRef, {
     id: soldId,
     receiptNo,
+    branchId,
+    branchName,
     customerId,
     customerMobileNo: normalizedMobile,
     customerName: cleanName || existingCustName || 'Customer',
@@ -556,6 +843,27 @@ export async function quickAssignPackageInFirestore(
   if (hasInitialService) {
     const srvId = makeId('srv');
     const srvRef = doc(db, 'soldPackages', soldId, 'services', srvId);
+    const invoiceSnapshot = {
+      customerName: (cleanName || existingCustName || 'Customer').slice(0, 120),
+      customerMobileNo: normalizedMobile,
+      receiptNo: receiptNo.slice(0, 40),
+      packageName: formatPackagePayGetLabel(
+        payload.payAmount,
+        payload.getAmount
+      ).slice(0, 120),
+      previousBalance: payload.getAmount,
+      servicesValueUsed: payload.servicesValue,
+      balanceServicesValue: payload.getAmount - payload.servicesValue,
+      latestServiceAmount: payload.servicesValue,
+      date: payload.date.slice(0, 20),
+      actionType: 'assigned' as const,
+      branchId,
+      branchName,
+      branchAddress: (payload.branch?.address?.trim() || '').slice(0, 300),
+      branchPhone: (payload.branch?.phone?.trim() || '').slice(0, 20),
+      branchGstin: (payload.branch?.gstin?.trim().toUpperCase() || '').slice(0, 30),
+      savedAt: nowIso,
+    };
     batch.set(srvRef, {
       id: srvId,
       serviceName: 'Initial Services Availed',
@@ -567,6 +875,7 @@ export async function quickAssignPackageInFirestore(
       updatedBy: uid,
       updatedByName: actorName,
       updatedAt: nowIso,
+      invoice: invoiceSnapshot,
     });
   }
 
@@ -582,7 +891,8 @@ export async function updateSoldPackageServiceInFirestore(
   soldPackageId: string,
   newServicesAmount: number,
   date: string,
-  actorNameInput?: string
+  actorNameInput?: string,
+  branchRef?: BranchRef
 ): Promise<{ previousBalance: number; nextUsed: number; nextBalance: number }> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
@@ -604,12 +914,43 @@ export async function updateSoldPackageServiceInFirestore(
 
       const data = soldSnap.data() as SoldPackage;
       const serviceValue = Number(data.serviceValue ?? 0);
+      const packageValue = Number(data.packageValue ?? 0);
       const currentUsed = Number(data.servicesUsedTotal ?? 0);
       const currentCount = Number(data.servicesCount ?? 0);
 
       const previousBalance = serviceValue - currentUsed;
       const nextUsed = currentUsed + newServicesAmount;
       const nextBalance = serviceValue - nextUsed;
+
+      const resolvedBranchId = (
+        branchRef?.id ||
+        data.branchId ||
+        DEFAULT_BRANCH_ID
+      ).slice(0, 120);
+      const resolvedBranchName = (
+        branchRef?.name ||
+        data.branchName ||
+        DEFAULT_BRANCH_NAME
+      ).slice(0, 120);
+
+      const invoiceSnapshot = {
+        customerName: (data.customerName || 'Customer').slice(0, 120),
+        customerMobileNo: data.customerMobileNo,
+        receiptNo: (data.receiptNo || '').slice(0, 40),
+        packageName: formatPackagePayGetLabel(packageValue, serviceValue).slice(0, 120),
+        previousBalance,
+        servicesValueUsed: nextUsed,
+        balanceServicesValue: nextBalance,
+        latestServiceAmount: newServicesAmount,
+        date: date.slice(0, 20),
+        actionType: 'updated' as const,
+        branchId: resolvedBranchId,
+        branchName: resolvedBranchName,
+        branchAddress: (branchRef?.address?.trim() || '').slice(0, 300),
+        branchPhone: (branchRef?.phone?.trim() || '').slice(0, 20),
+        branchGstin: (branchRef?.gstin?.trim().toUpperCase() || '').slice(0, 30),
+        savedAt: nowIso,
+      };
 
       transaction.update(soldRef, {
         servicesUsedTotal: nextUsed,
@@ -630,6 +971,7 @@ export async function updateSoldPackageServiceInFirestore(
         updatedBy: uid,
         updatedByName: actorName,
         updatedAt: nowIso,
+        invoice: invoiceSnapshot,
       });
 
       return { previousBalance, nextUsed, nextBalance };
@@ -639,13 +981,36 @@ export async function updateSoldPackageServiceInFirestore(
   }
 }
 
+function resolveBranchForImport(
+  rawBranchLabel: string | undefined,
+  branches: SalonBranch[],
+  defaultBranch: BranchRef
+): BranchRef {
+  const cleaned = (rawBranchLabel || '').trim().toLowerCase();
+  if (!cleaned) return defaultBranch;
+  const matched = branches.find(
+    (b) =>
+      b.id.toLowerCase() === cleaned ||
+      b.name.toLowerCase() === cleaned ||
+      (b.code && b.code.toLowerCase() === cleaned) ||
+      b.name.toLowerCase().includes(cleaned)
+  );
+  if (matched) {
+    return { id: matched.id, name: matched.name, code: matched.code };
+  }
+  return defaultBranch;
+}
+
 export async function importSoldPackagesInFirestore(
   existingCustomers: Customer[],
   existingPackages: PackageTemplate[],
   existingSoldPackages: SoldPackage[],
   items: ImportedPackageInput[],
-  actorNameInput?: string
-): Promise<{ importedCount: number; activeCount: number; closedCount: number }> {
+  actorNameInput?: string,
+  branches: SalonBranch[] = [],
+  defaultBranch: BranchRef = { id: DEFAULT_BRANCH_ID, name: DEFAULT_BRANCH_NAME, code: 'SLN' },
+  allowOverwrite = true
+): Promise<{ importedCount: number; activeCount: number; closedCount: number; skippedCount: number }> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error('Authentication required.');
@@ -654,7 +1019,8 @@ export async function importSoldPackagesInFirestore(
 
   const customerMap = new Map<string, Customer>();
   for (const c of existingCustomers) {
-    customerMap.set(c.mobileNo, c);
+    const bId = c.branchId || DEFAULT_BRANCH_ID;
+    customerMap.set(`${bId}__${c.mobileNo}`, c);
   }
 
   const packageMap = new Map<string, PackageTemplate>();
@@ -665,34 +1031,63 @@ export async function importSoldPackagesInFirestore(
   const soldByReceiptMobile = new Map<string, SoldPackage>();
   const allKnownSold = [...existingSoldPackages];
   for (const sp of existingSoldPackages) {
+    const bId = sp.branchId || DEFAULT_BRANCH_ID;
     soldByReceiptMobile.set(
-      `${sp.receiptNo.trim().toLowerCase()}__${sp.customerMobileNo}`,
+      `${bId}__${sp.receiptNo.trim().toLowerCase()}__${sp.customerMobileNo}`,
       sp
     );
   }
 
+  // Deduplicate rows with identical branch + receiptNo + mobileNo within the same file
+  const resolvedItems = items.map((item) => ({
+    item,
+    branch: resolveBranchForImport(item.branchName, branches, defaultBranch),
+  }));
+
+  const dedupedItems: { item: ImportedPackageInput; branch: BranchRef }[] = [];
+  const seenReceiptIndex = new Map<string, number>();
+  for (const entry of resolvedItems) {
+    const cleanMobile = normalizeMobile(entry.item.customerMobileNo);
+    const cleanReceipt = entry.item.receiptNo?.trim().slice(0, 40);
+    if (cleanReceipt) {
+      const key = `${entry.branch.id}__${cleanReceipt.toLowerCase()}__${cleanMobile}`;
+      const prevIdx = seenReceiptIndex.get(key);
+      if (prevIdx !== undefined) {
+        dedupedItems[prevIdx] = entry;
+        continue;
+      }
+      seenReceiptIndex.set(key, dedupedItems.length);
+    }
+    dedupedItems.push(entry);
+  }
+
   // Ensure Firestore existence check for customers & packages not in local state
-  const missingMobiles = Array.from(
-    new Set(
-      items
-        .map((i) => normalizeMobile(i.customerMobileNo))
-        .filter((m) => m.length === 10 && !customerMap.has(m))
-    )
+  const missingCustomerKeys = Array.from(
+    new Map(
+      dedupedItems
+        .map(({ item, branch }) => {
+          const m = normalizeMobile(item.customerMobileNo);
+          const key = `${branch.id}__${m}`;
+          return [key, { branchId: branch.id, mobileNo: m }] as const;
+        })
+        .filter(([key, v]) => v.mobileNo.length === 10 && !customerMap.has(key))
+    ).entries()
   );
   const missingPkgIds = Array.from(
     new Set(
-      items
-        .map((i) => `pkg_${Math.round(i.packageValue)}_${Math.round(i.serviceValue)}`)
+      dedupedItems
+        .map(({ item }) => `pkg_${Math.round(item.packageValue)}_${Math.round(item.serviceValue)}`)
         .filter((id) => !packageMap.has(id))
     )
   );
 
   try {
     await Promise.all([
-      ...missingMobiles.map(async (m) => {
-        const snap = await getDoc(doc(db, 'customers', m));
+      ...missingCustomerKeys.map(async ([key, { branchId, mobileNo }]) => {
+        const custId = makeBranchCustomerId(branchId, mobileNo);
+        const snap = await getDoc(doc(db, 'customers', custId));
         if (snap.exists()) {
-          customerMap.set(m, snap.data() as Customer);
+          customerMap.set(key, snap.data() as Customer);
         }
       }),
       ...missingPkgIds.map(async (id) => {
@@ -706,36 +1101,20 @@ export async function importSoldPackagesInFirestore(
     handleFirestoreError(error, OperationType.GET, 'customers');
   }
 
-  // Deduplicate rows with identical receiptNo + mobileNo within the same file (latest row wins)
-  const dedupedItems: ImportedPackageInput[] = [];
-  const seenReceiptIndex = new Map<string, number>();
-  for (const item of items) {
-    const cleanMobile = normalizeMobile(item.customerMobileNo);
-    const cleanReceipt = item.receiptNo?.trim().slice(0, 40);
-    if (cleanReceipt) {
-      const key = `${cleanReceipt.toLowerCase()}__${cleanMobile}`;
-      const prevIdx = seenReceiptIndex.get(key);
-      if (prevIdx !== undefined) {
-        dedupedItems[prevIdx] = item;
-        continue;
-      }
-      seenReceiptIndex.set(key, dedupedItems.length);
-    }
-    dedupedItems.push(item);
-  }
-
-  const latestCustomerNameByMobile = new Map<string, string>();
-  for (const item of dedupedItems) {
+  const latestCustomerNameByKey = new Map<string, string>();
+  for (const { item, branch } of dedupedItems) {
     const m = normalizeMobile(item.customerMobileNo);
     const n = item.customerName.trim().slice(0, 120);
     if (m.length === 10 && n) {
-      latestCustomerNameByMobile.set(m, n);
+      latestCustomerNameByKey.set(`${branch.id}__${m}`, n);
     }
   }
-  const writtenCustomerMobiles = new Set<string>();
+  const writtenCustomerKeys = new Set<string>();
 
   let activeCount = 0;
   let closedCount = 0;
+  let importedCount = 0;
+  let skippedCount = 0;
 
   let batch: WriteBatch = writeBatch(db);
   let opCount = 0;
@@ -763,11 +1142,23 @@ export async function importSoldPackagesInFirestore(
   try {
     const baseTime = Date.now();
     for (let index = 0; index < dedupedItems.length; index += 1) {
-      const item = dedupedItems[index];
+      const { item, branch } = dedupedItems[index];
       const cleanMobile = normalizeMobile(item.customerMobileNo);
+      const custKey = `${branch.id}__${cleanMobile}`;
       const cleanName = (item.customerName.trim() || 'Customer').slice(0, 120);
       const pkgId = `pkg_${Math.round(item.packageValue)}_${Math.round(item.serviceValue)}`;
       const nowIso = new Date().toISOString();
+
+      const cleanReceipt = item.receiptNo?.trim().slice(0, 40);
+      const existingSold = cleanReceipt
+        ? soldByReceiptMobile.get(`${branch.id}__${cleanReceipt.toLowerCase()}__${cleanMobile}`)
+        : undefined;
+
+      // Non-CRUD owners can import NEW records only (never overwrite/delete existing records)
+      if (existingSold && !allowOverwrite) {
+        skippedCount += 1;
+        continue;
+      }
 
       const used = sumServicesTotal(item.services);
       const balance = item.serviceValue - used;
@@ -776,16 +1167,12 @@ export async function importSoldPackagesInFirestore(
       } else {
         activeCount += 1;
       }
-
-      const cleanReceipt = item.receiptNo?.trim().slice(0, 40);
-      const existingSold = cleanReceipt
-        ? soldByReceiptMobile.get(`${cleanReceipt.toLowerCase()}__${cleanMobile}`)
-        : undefined;
+      importedCount += 1;
 
       const existingServicesDocs = existingSold
         ? await fetchSoldPackageServices(existingSold.id)
         : [];
-      const needsCustomerWrite = !writtenCustomerMobiles.has(cleanMobile);
+      const needsCustomerWrite = !writtenCustomerKeys.has(custKey);
       const baseOpsNeeded =
         (needsCustomerWrite ? 1 : 0) +
         (!packageMap.has(pkgId) ? 1 : 0) +
@@ -808,31 +1195,44 @@ export async function importSoldPackagesInFirestore(
       await commitBatchIfNeeded(opsNeeded, accessNeeded);
 
       const finalCustomerName =
-        latestCustomerNameByMobile.get(cleanMobile) || cleanName;
-      let customer = customerMap.get(cleanMobile);
+        latestCustomerNameByKey.get(custKey) || cleanName;
+      let customer = customerMap.get(custKey);
       if (!customer) {
+        const customerId = makeBranchCustomerId(branch.id, cleanMobile);
         customer = {
-          id: cleanMobile,
+          id: customerId,
           mobileNo: cleanMobile,
           name: finalCustomerName,
+          branchId: branch.id,
+          branchName: branch.name,
           createdAt: item.assignedAt || nowIso,
           createdBy: uid,
         };
-        customerMap.set(cleanMobile, customer);
-        if (!writtenCustomerMobiles.has(cleanMobile)) {
-          batch.set(doc(db, 'customers', cleanMobile), customer);
-          writtenCustomerMobiles.add(cleanMobile);
+        customerMap.set(custKey, customer);
+        if (!writtenCustomerKeys.has(custKey)) {
+          batch.set(doc(db, 'customers', customerId), customer);
+          writtenCustomerKeys.add(custKey);
           opCount += 1;
         }
       } else if (
-        !writtenCustomerMobiles.has(cleanMobile) &&
-        finalCustomerName &&
-        finalCustomerName !== customer.name
+        allowOverwrite &&
+        !writtenCustomerKeys.has(custKey) &&
+        ((finalCustomerName && finalCustomerName !== customer.name) ||
+          !customer.branchId)
       ) {
-        customer = { ...customer, name: finalCustomerName };
-        customerMap.set(cleanMobile, customer);
-        batch.update(doc(db, 'customers', cleanMobile), { name: finalCustomerName });
-        writtenCustomerMobiles.add(cleanMobile);
+        customer = {
+          ...customer,
+          name: finalCustomerName,
+          branchId: customer.branchId || branch.id,
+          branchName: customer.branchName || branch.name,
+        };
+        customerMap.set(custKey, customer);
+        batch.update(doc(db, 'customers', customer.id), {
+          name: finalCustomerName,
+          branchId: customer.branchId,
+          branchName: customer.branchName,
+        });
+        writtenCustomerKeys.add(custKey);
         opCount += 1;
       }
 
@@ -852,7 +1252,10 @@ export async function importSoldPackagesInFirestore(
       }
 
       const soldId = existingSold ? existingSold.id : `${makeId('sold_imp')}_${index}`;
-      const receiptNo = cleanReceipt || getNextReceiptNo(allKnownSold);
+      const branchKnownSold = allKnownSold.filter(
+        (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branch.id
+      );
+      const receiptNo = cleanReceipt || getNextReceiptNo(branchKnownSold, branch.code || 'SLN');
 
       if (existingSold) {
         for (const oldSrv of existingServicesDocs) {
@@ -860,6 +1263,8 @@ export async function importSoldPackagesInFirestore(
           opCount += 1;
         }
         batch.update(doc(db, 'soldPackages', soldId), {
+          branchId: branch.id,
+          branchName: branch.name,
           customerId: customer.id,
           customerName: cleanName,
           packageId: pkg.id,
@@ -878,6 +1283,8 @@ export async function importSoldPackagesInFirestore(
         const createdSold = {
           id: soldId,
           receiptNo,
+          branchId: branch.id,
+          branchName: branch.name,
           customerId: customer.id,
           customerMobileNo: cleanMobile,
           customerName: cleanName,
@@ -895,7 +1302,7 @@ export async function importSoldPackagesInFirestore(
         };
         allKnownSold.push({ ...createdSold, services: [] });
         soldByReceiptMobile.set(
-          `${receiptNo.toLowerCase()}__${cleanMobile}`,
+          `${branch.id}__${receiptNo.toLowerCase()}__${cleanMobile}`,
           { ...createdSold, services: [] }
         );
         batch.set(doc(db, 'soldPackages', soldId), createdSold);
@@ -949,9 +1356,10 @@ export async function importSoldPackagesInFirestore(
     await commitCurrentBatch();
 
     return {
-      importedCount: dedupedItems.length,
+      importedCount,
       activeCount,
       closedCount,
+      skippedCount,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'soldPackages');
@@ -1018,6 +1426,8 @@ export interface OwnerUpdateSoldPackageInput {
   packageValue: number;
   serviceValue: number;
   assignedDate: string;
+  branchId?: string;
+  branchName?: string;
   services: OwnerPackageServiceDraft[];
 }
 
@@ -1040,19 +1450,15 @@ export async function updateSoldPackageByOwnerInFirestore(
   }
   const cleanName = (input.customerName.trim() || 'Customer').slice(0, 120);
   const pkgId = `pkg_${Math.round(input.packageValue)}_${Math.round(input.serviceValue)}`;
-  const custRef = doc(db, 'customers', cleanMobile);
   const pkgRef = doc(db, 'packages', pkgId);
 
   let existingData: SoldPackage;
-  let custSnapExists = false;
-  let existingCustName = '';
   let pkgSnapExists = false;
   let existingServices: SoldServiceItem[] = [];
 
   try {
-    const [soldSnap, custSnap, pkgSnap, srvList] = await Promise.all([
+    const [soldSnap, pkgSnap, srvList] = await Promise.all([
       getDoc(soldRef),
-      getDoc(custRef),
       getDoc(pkgRef),
       fetchSoldPackageServices(soldPackageId),
     ]);
@@ -1060,14 +1466,35 @@ export async function updateSoldPackageByOwnerInFirestore(
       throw new Error('Package record no longer exists.');
     }
     existingData = soldSnap.data() as SoldPackage;
-    custSnapExists = custSnap.exists();
-    if (custSnapExists) {
-      existingCustName = String(custSnap.data()?.name ?? '');
-    }
     pkgSnapExists = pkgSnap.exists();
     existingServices = srvList;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, soldPath);
+  }
+
+  const targetBranchId = (
+    input.branchId?.trim() ||
+    existingData.branchId?.trim() ||
+    DEFAULT_BRANCH_ID
+  ).slice(0, 120);
+  const targetBranchName = (
+    input.branchName?.trim() ||
+    existingData.branchName?.trim() ||
+    DEFAULT_BRANCH_NAME
+  ).slice(0, 120);
+  const customerId = makeBranchCustomerId(targetBranchId, cleanMobile);
+  const custRef = doc(db, 'customers', customerId);
+
+  let custSnapExists = false;
+  let existingCustName = '';
+  try {
+    const custSnap = await getDoc(custRef);
+    custSnapExists = custSnap.exists();
+    if (custSnapExists) {
+      existingCustName = String(custSnap.data()?.name ?? '');
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `customers/${customerId}`);
   }
 
   const nowIso = new Date().toISOString();
@@ -1105,9 +1532,11 @@ export async function updateSoldPackageByOwnerInFirestore(
 
   if (!custSnapExists) {
     batch.set(custRef, {
-      id: cleanMobile,
+      id: customerId,
       mobileNo: cleanMobile,
       name: cleanName,
+      branchId: targetBranchId,
+      branchName: targetBranchName,
       createdAt: nowIso,
       createdBy: uid,
     });
@@ -1169,7 +1598,9 @@ export async function updateSoldPackageByOwnerInFirestore(
 
   batch.update(soldRef, {
     receiptNo: cleanReceipt,
-    customerId: cleanMobile,
+    branchId: targetBranchId,
+    branchName: targetBranchName,
+    customerId,
     customerMobileNo: cleanMobile,
     customerName: cleanName,
     packageId: pkgId,
@@ -1187,6 +1618,89 @@ export async function updateSoldPackageByOwnerInFirestore(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, soldPath);
+  }
+}
+
+export async function assignLegacyRecordsToBranchInFirestore(
+  targetBranch: BranchRef,
+  soldPackages: SoldPackage[],
+  customers: Customer[],
+  managers: ManagerAccount[],
+  actorNameInput?: string
+): Promise<{ updatedPackages: number; updatedCustomers: number; updatedManagers: number }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+  const actorName = resolveActorName(actorNameInput);
+  const nowIso = new Date().toISOString();
+
+  const legacyCustomers = customers.filter((c) => !c.branchId);
+  const legacyPackages = soldPackages.filter((sp) => !sp.branchId);
+  const legacyManagers = managers.filter((m) => !m.branchId);
+
+  let batch: WriteBatch = writeBatch(db);
+  let opCount = 0;
+  let accessCount = 0;
+
+  const commit = async () => {
+    if (opCount > 0) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opCount = 0;
+      accessCount = 0;
+    }
+  };
+
+  try {
+    // Tag legacy managers
+    for (const mgr of legacyManagers) {
+      if (opCount + 1 > MAX_BATCH_OPS) await commit();
+      batch.update(doc(db, 'managers', mgr.id), {
+        branchId: targetBranch.id,
+        branchName: targetBranch.name.slice(0, 120),
+      });
+      opCount += 1;
+    }
+
+    // Tag legacy customers
+    for (const cust of legacyCustomers) {
+      if (opCount + 1 > MAX_BATCH_OPS) await commit();
+      batch.update(doc(db, 'customers', cust.id), {
+        branchId: targetBranch.id,
+        branchName: targetBranch.name.slice(0, 120),
+      });
+      opCount += 1;
+    }
+
+    // Flush before soldPackages updates so existsAfter sees updated docs cleanly
+    await commit();
+
+    // Each soldPackage owner update triggers 2 existsAfter calls; stay <= 14
+    for (const sp of legacyPackages) {
+      if (opCount + 1 > MAX_BATCH_OPS || accessCount + 2 > MAX_BATCH_ACCESS_CALLS) {
+        await commit();
+      }
+      batch.update(doc(db, 'soldPackages', sp.id), {
+        branchId: targetBranch.id,
+        branchName: targetBranch.name.slice(0, 120),
+        updatedBy: uid,
+        updatedByName: actorName,
+        updatedAt: nowIso,
+      });
+      opCount += 1;
+      accessCount += 2;
+    }
+
+    await commit();
+
+    return {
+      updatedPackages: legacyPackages.length,
+      updatedCustomers: legacyCustomers.length,
+      updatedManagers: legacyManagers.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'soldPackages');
   }
 }
 

@@ -1,5 +1,57 @@
 {
   "entities": {
+    "SalonBranch": {
+      "title": "SalonBranch",
+      "description": "Individual salon branch location used to isolate manager access and package records.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "gstin": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "name", "createdAt", "createdBy"]
+    },
     "PackageTemplate": {
       "title": "PackageTemplate",
       "description": "Reusable salon value package definition created when assigning or importing packages (Pay X Get Y).",
@@ -54,6 +106,15 @@
           "minLength": 1,
           "maxLength": 120
         },
+        "branchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -87,11 +148,26 @@
           "maxLength": 10,
           "pattern": "^[0-9]{10}$"
         },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
         "email": {
           "type": "string",
           "format": "email",
           "minLength": 3,
           "maxLength": 160
+        },
+        "branchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 120
         },
         "authUid": {
           "type": "string",
@@ -135,6 +211,12 @@
           "maxLength": 10,
           "pattern": "^[0-9]{10}$"
         },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
         "email": {
           "type": "string",
           "format": "email",
@@ -176,6 +258,15 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40
+        },
+        "branchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 120
         },
         "customerId": {
           "type": "string",
@@ -299,12 +390,20 @@
           "type": "string",
           "format": "date-time",
           "maxLength": 64
+        },
+        "invoice": {
+          "type": "object",
+          "description": "Saved thermal balance invoice snapshot for future proof and WhatsApp re-sharing."
         }
       },
       "required": ["id", "serviceName", "priceInclGst", "date", "createdAt", "createdBy"]
     }
   },
   "firestore": {
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/SalonBranch" },
+      "description": "Salon branch locations used for scoping manager access and data."
+    },
     "/packages/{packageId}": {
       "schema": { "$ref": "#/entities/PackageTemplate" },
       "description": "Salon package templates created during assignment or import."

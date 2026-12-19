@@ -1,35 +1,76 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  MessageCircle,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { formatDateShort, normalizeMobile } from '../data/salonStore';
-import { OWNER_EMAIL } from '../firebase';
+import {
+  isValidUsername,
+  normalizeUsername,
+  SUPER_OWNER_USERNAME,
+} from '../firebase';
 import { ManagerAccount, OwnerAccount } from '../types/salon';
+
+interface SharedOwnerCredentials {
+  name: string;
+  mobileNo: string;
+  username: string;
+  password: string;
+}
 
 interface OwnersViewProps {
   owners: OwnerAccount[];
   managers: ManagerAccount[];
-  currentUserEmail: string;
+  currentUsername: string;
   onCreateOwner: (payload: {
     name: string;
     mobileNo: string;
-    email: string;
+    username: string;
     password: string;
   }) => Promise<void>;
   onDeleteOwner: (owner: OwnerAccount) => Promise<void>;
 }
 
+function buildOwnerCredentialsMessage(creds: SharedOwnerCredentials): string {
+  const loginUrl =
+    typeof window !== 'undefined' ? window.location.origin : '';
+  return [
+    `Naturals Salon Package Manager - Owner Login`,
+    `Name: ${creds.name}`,
+    `Username: ${creds.username}`,
+    `Password: ${creds.password}`,
+    loginUrl ? `App Link: ${loginUrl}` : '',
+    `Select "Salon Owner" on the login screen and sign in using the username and password above.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export const OwnersView: React.FC<OwnersViewProps> = ({
   owners,
   managers,
-  currentUserEmail,
+  currentUsername,
   onCreateOwner,
   onDeleteOwner,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
+  const [sharedCreds, setSharedCreds] = useState<SharedOwnerCredentials | null>(
+    null
+  );
+  const [copiedCreds, setCopiedCreds] = useState(false);
+
   const [name, setName] = useState('');
   const [mobileNo, setMobileNo] = useState('');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
@@ -41,13 +82,19 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
     if (!isAddModalOpen) {
       setName('');
       setMobileNo('');
-      setEmail('');
+      setUsername('');
       setPassword('');
       setShowPassword(false);
       setFormError('');
       setIsSaving(false);
     }
   }, [isAddModalOpen]);
+
+  useEffect(() => {
+    if (!sharedCreds) {
+      setCopiedCreds(false);
+    }
+  }, [sharedCreds]);
 
   const filteredOwners = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -56,7 +103,7 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
       (own) =>
         own.name.toLowerCase().includes(q) ||
         own.mobileNo.includes(q) ||
-        own.email.toLowerCase().includes(q)
+        (own.username || '').toLowerCase().includes(q)
     );
   }, [owners, searchQuery]);
 
@@ -72,20 +119,28 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
       setFormError('Enter a valid 10-digit Mobile No.');
       return;
     }
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setFormError('Enter a valid Email ID.');
+    const cleanUsername = normalizeUsername(username);
+    if (!isValidUsername(cleanUsername)) {
+      setFormError(
+        'Username must be 3–32 characters using lowercase letters, numbers, _ or - only.'
+      );
       return;
     }
-    if (owners.some((o) => o.email.toLowerCase() === cleanEmail) || cleanEmail === OWNER_EMAIL) {
-      setFormError('An owner account with this Email ID already exists.');
+    if (
+      owners.some((o) => normalizeUsername(o.username || '') === cleanUsername) ||
+      cleanUsername === SUPER_OWNER_USERNAME
+    ) {
+      setFormError('An owner account with this Username already exists.');
       return;
     }
-    if (managers.some((m) => m.email.toLowerCase() === cleanEmail)) {
-      setFormError('This Email ID is already registered as a Manager.');
+    if (
+      managers.some((m) => normalizeUsername(m.username || '') === cleanUsername)
+    ) {
+      setFormError('This Username is already registered as a Manager.');
       return;
     }
-    if (password.trim().length < 6) {
+    const cleanPassword = password.trim();
+    if (cleanPassword.length < 6) {
       setFormError('Password must be at least 6 characters.');
       return;
     }
@@ -96,10 +151,16 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
       await onCreateOwner({
         name: name.trim(),
         mobileNo: cleanMobile,
-        email: cleanEmail,
-        password: password.trim(),
+        username: cleanUsername,
+        password: cleanPassword,
       });
       setIsAddModalOpen(false);
+      setSharedCreds({
+        name: name.trim(),
+        mobileNo: cleanMobile,
+        username: cleanUsername,
+        password: cleanPassword,
+      });
     } catch (err) {
       let msg = 'Unable to save owner account.';
       if (err instanceof Error) {
@@ -116,6 +177,35 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
     }
   };
 
+  const handleCopyCredentials = async () => {
+    if (!sharedCreds) return;
+    const text = buildOwnerCredentialsMessage(sharedCreds);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCreds(true);
+      window.setTimeout(() => setCopiedCreds(false), 2500);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopiedCreds(true);
+      window.setTimeout(() => setCopiedCreds(false), 2500);
+    }
+  };
+
+  const buildWhatsAppShareUrl = (creds: SharedOwnerCredentials): string => {
+    const text = encodeURIComponent(buildOwnerCredentialsMessage(creds));
+    const digits = normalizeMobile(creds.mobileNo);
+    return digits.length === 10
+      ? `https://wa.me/91${digits}?text=${text}`
+      : `https://wa.me/?text=${text}`;
+  };
+
   const handleConfirmRemove = async () => {
     if (!ownerToRemove || removingOwnerId) return;
     setRemovingOwnerId(ownerToRemove.id);
@@ -127,9 +217,9 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
     }
   };
 
-  const cleanCurrentEmail = currentUserEmail.trim().toLowerCase();
+  const cleanCurrentUser = normalizeUsername(currentUsername);
   const hasPrimaryListed = owners.some(
-    (o) => o.email.toLowerCase() === OWNER_EMAIL
+    (o) => normalizeUsername(o.username || '') === SUPER_OWNER_USERNAME
   );
 
   return (
@@ -145,7 +235,7 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search owner name, mobile, or email"
+            placeholder="Search owner name, mobile, or username"
             aria-label="Search owners"
             className="w-full pl-10 pr-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
           />
@@ -175,7 +265,8 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
           </div>
           {!hasPrimaryListed && (
             <span className="text-xs text-slate-500">
-              Primary Owner: <span className="font-mono text-slate-700">{OWNER_EMAIL}</span>
+              Primary Owner:{' '}
+              <span className="font-mono text-slate-700">@{SUPER_OWNER_USERNAME}</span>
             </span>
           )}
         </div>
@@ -187,7 +278,7 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
             </p>
             <p className="text-xs text-slate-500 mt-1">
               {owners.length === 0
-                ? 'Click Add Owner to create an Email ID and Password login for another salon owner.'
+                ? 'Click Add Owner to create a Username and Password login for another salon owner.'
                 : 'Clear your search filter or click Add Owner to create a new owner login.'}
             </p>
           </div>
@@ -198,14 +289,15 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
                   <th className="py-3 px-5 whitespace-nowrap">Name</th>
                   <th className="py-3 px-5 whitespace-nowrap">Mobile No</th>
-                  <th className="py-3 px-5 whitespace-nowrap">Email ID</th>
+                  <th className="py-3 px-5 whitespace-nowrap">Username</th>
                   <th className="py-3 px-5 whitespace-nowrap">Added On</th>
                   <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
                 {filteredOwners.map((own) => {
-                  const isSelf = own.email.toLowerCase() === cleanCurrentEmail;
+                  const isSelf =
+                    normalizeUsername(own.username || '') === cleanCurrentUser;
                   return (
                     <tr key={own.id} className="hover:bg-slate-50/90 transition-colors">
                       <td className="py-3.5 px-5 font-medium text-slate-900 whitespace-nowrap">
@@ -219,8 +311,8 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
                       <td className="py-3.5 px-5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {own.mobileNo}
                       </td>
-                      <td className="py-3.5 px-5 text-slate-700 whitespace-nowrap">
-                        {own.email}
+                      <td className="py-3.5 px-5 font-mono text-slate-800 whitespace-nowrap">
+                        @{own.username}
                       </td>
                       <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
                         {formatDateShort(own.createdAt)}
@@ -266,7 +358,7 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
                   Add Owner
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Create an Email ID and Password login with full Owner Dashboard access.
+                  Create a Username and Password login with view, import &amp; export access.
                 </p>
               </div>
               <button
@@ -327,20 +419,26 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
               </div>
 
               <div>
-                <label htmlFor="own-email" className="block text-sm font-medium text-slate-800 mb-1.5">
-                  Email ID
+                <label htmlFor="own-username" className="block text-sm font-medium text-slate-800 mb-1.5">
+                  Username
                 </label>
                 <input
-                  id="own-email"
-                  type="email"
-                  value={email}
+                  id="own-username"
+                  type="text"
+                  value={username}
                   onChange={(e) => {
-                    setEmail(e.target.value);
+                    setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
                     if (formError) setFormError('');
                   }}
-                  placeholder="owner@naturals.salon"
-                  className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="e.g. partner_owner"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  3–32 characters using lowercase letters, numbers, _ or - only.
+                </p>
               </div>
 
               <div>
@@ -392,6 +490,100 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
         </div>
       )}
 
+      {/* Share Owner Credentials Modal */}
+      {sharedCreds && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-own-creds-title"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+              <div>
+                <h2
+                  id="share-own-creds-title"
+                  className="font-display text-lg font-semibold text-slate-900"
+                >
+                  Owner Login Created
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Copy or send these credentials to {sharedCreds.name} now.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSharedCreds(null)}
+                aria-label="Close modal"
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Username</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {sharedCreds.username}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Password</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {sharedCreds.password}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                For security, the password is not stored in plain text after you close this window.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCopyCredentials}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+                >
+                  {copiedCreds ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                      Copy Login
+                    </>
+                  )}
+                </button>
+                <a
+                  href={buildWhatsAppShareUrl(sharedCreds)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  Share on WhatsApp
+                </a>
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setSharedCreds(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Remove Owner Modal */}
       {ownerToRemove && (
         <div
@@ -422,7 +614,7 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
               <p className="text-sm text-slate-700">
                 Remove Owner Dashboard access for{' '}
                 <span className="font-semibold text-slate-900">{ownerToRemove.name}</span> (
-                <span className="font-mono text-xs">{ownerToRemove.email}</span>)?
+                <span className="font-mono text-xs">@{ownerToRemove.username}</span>)?
               </p>
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
                 <button
