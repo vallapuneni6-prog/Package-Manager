@@ -19,9 +19,19 @@ export const ThermalInvoiceCard: React.FC<ThermalInvoiceCardProps> = ({
   const [logoSrc, setLogoSrc] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
   const branchTitle = formatBranchTitle(invoice.branchName || fallbackBranchName);
+  const customLogoSrc = (invoice.branchLogoDataUrl || '').trim();
+  const isCustomLogo = Boolean(customLogoSrc);
 
   useEffect(() => {
     let active = true;
+    setLogoFailed(false);
+    if (isCustomLogo) {
+      setLogoSrc(customLogoSrc);
+      return () => {
+        active = false;
+      };
+    }
+
     getPureBlackLogoDataUrl().then((cleanUrl) => {
       if (!active) return;
       if (cleanUrl) {
@@ -33,29 +43,39 @@ export const ThermalInvoiceCard: React.FC<ThermalInvoiceCardProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [customLogoSrc, isCustomLogo]);
 
   return (
     <div className="thermal-receipt-sheet font-thermal w-full max-w-[340px] bg-white border border-slate-300 shadow-sm px-4 py-4 text-black text-[12px] leading-snug">
-      {/* Shared Pure Black Naturals Logo (no grayshade background) + Dynamic Branch Details */}
+      {/* Branch Custom Logo or Default Pure Black Naturals Logo + Dynamic Branch Details */}
       <div className="pb-2.5 border-b border-slate-900 text-center space-y-1">
         {!logoFailed && logoSrc ? (
           <div className="thermal-logo-wrap">
             <img
               src={logoSrc}
-              alt="Naturals - India's No.1 hair and beauty salon"
+              alt={
+                isCustomLogo
+                  ? branchTitle || 'Salon logo'
+                  : "Naturals - India's No.1 hair and beauty salon"
+              }
               referrerPolicy="no-referrer"
               onError={() => setLogoFailed(true)}
-              className="thermal-logo-img"
+              className={
+                isCustomLogo
+                  ? 'max-h-[72px] max-w-[78%] w-auto h-auto mx-auto object-contain'
+                  : 'thermal-logo-img'
+              }
             />
           </div>
         ) : logoFailed ? (
-          <div className="space-y-0.5 text-center font-semibold pb-1">
-            <p className="text-lg font-bold tracking-tight lowercase">naturals</p>
-            <p className="text-[11px] font-medium">
-              India&apos;s No.1 hair and beauty salon
-            </p>
-          </div>
+          !isCustomLogo ? (
+            <div className="space-y-0.5 text-center font-semibold pb-1">
+              <p className="text-lg font-bold tracking-tight lowercase">naturals</p>
+              <p className="text-[11px] font-medium">
+                India&apos;s No.1 hair and beauty salon
+              </p>
+            </div>
+          ) : null
         ) : (
           <div className="h-[56px] w-full" aria-hidden="true" />
         )}

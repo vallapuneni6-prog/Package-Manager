@@ -76,6 +76,7 @@ interface InvoiceSnapshot {
   branchAddress?: string;
   branchPhone?: string;
   branchGstin?: string;
+  branchLogoDataUrl?: string;
 }
 
 export const ManagerPortal: React.FC<ManagerPortalProps> = ({
@@ -355,6 +356,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         branchAddress: session.branchAddress,
         branchPhone: session.branchPhone,
         branchGstin: session.branchGstin,
+        branchLogoDataUrl: session.branchLogoDataUrl,
       });
       setStatusBanner(
         `Package updated for ${activePackage.customerName}. Balance Services Value: ${formatCurrency(nextBalance)}.`
@@ -399,6 +401,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       branchAddress: session.branchAddress,
       branchPhone: session.branchPhone,
       branchGstin: session.branchGstin,
+      branchLogoDataUrl: session.branchLogoDataUrl,
     });
 
     setStatusBanner(
@@ -467,6 +470,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               address: session.branchAddress,
               phone: session.branchPhone,
               gstin: session.branchGstin,
+              logoDataUrl: session.branchLogoDataUrl,
               createdAt: session.loggedInAt,
             },
           ],

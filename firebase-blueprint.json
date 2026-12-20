@@ -31,6 +31,10 @@
           "type": "string",
           "maxLength": 30
         },
+        "logoDataUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -513,11 +513,13 @@ export async function createBranchInFirestore(payload: {
   address?: string;
   phone?: string;
   gstin?: string;
+  logoDataUrl?: string;
 }): Promise<SalonBranch> {
   assertOwner();
   const state = readState();
   const branchName = payload.name.trim().slice(0, 120);
   const branchId = (payload.id?.trim() || makeBranchId(branchName)).slice(0, 120);
+  const cleanLogo = (payload.logoDataUrl || '').trim().slice(0, 120000);
   const branch: SalonBranch = {
     id: branchId,
     name: branchName,
@@ -525,6 +527,7 @@ export async function createBranchInFirestore(payload: {
     address: (payload.address?.trim() || '').slice(0, 300),
     phone: (payload.phone?.trim() || '').slice(0, 20),
     gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
+    ...(cleanLogo ? { logoDataUrl: cleanLogo } : {}),
     createdAt: new Date().toISOString(),
     createdBy: getCurrentUid(),
   };
@@ -541,6 +544,7 @@ export async function updateBranchInFirestore(
     address?: string;
     phone?: string;
     gstin?: string;
+    logoDataUrl?: string;
   }
 ): Promise<void> {
   assertOwner();
@@ -555,6 +559,9 @@ export async function updateBranchInFirestore(
           address: (payload.address?.trim() || '').slice(0, 300),
           phone: (payload.phone?.trim() || '').slice(0, 20),
           gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
+          ...(payload.logoDataUrl !== undefined
+            ? { logoDataUrl: payload.logoDataUrl.trim().slice(0, 120000) }
+            : {}),
           updatedAt: new Date().toISOString(),
           updatedBy: getCurrentUid(),
         }

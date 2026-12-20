@@ -119,6 +119,7 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
       if (srv.invoice) {
         map.set(srv.id, {
           ...srv.invoice,
+          branchLogoDataUrl: branchDetails?.logoDataUrl,
           recordedBy: recordedBy !== '—' ? recordedBy : undefined,
         });
         runningUsed += Number.isFinite(srv.priceInclGst) ? srv.priceInclGst : 0;
@@ -155,6 +156,7 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
         branchAddress: branchDetails?.address,
         branchPhone: branchDetails?.phone,
         branchGstin: branchDetails?.gstin,
+        branchLogoDataUrl: branchDetails?.logoDataUrl,
         savedAt: srv.createdAt,
         recordedBy: recordedBy !== '—' ? recordedBy : undefined,
       });

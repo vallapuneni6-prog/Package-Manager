@@ -5,6 +5,7 @@ export interface SalonBranch {
   address?: string;
   phone?: string;
   gstin?: string;
+  logoDataUrl?: string;
   createdAt: string;
   createdBy?: string;
   updatedAt?: string;
@@ -124,6 +125,7 @@ export interface ManagerSession {
   branchAddress?: string;
   branchPhone?: string;
   branchGstin?: string;
+  branchLogoDataUrl?: string;
   role: UserRole;
   isOwnerAccount: boolean;
   canCrud?: boolean;

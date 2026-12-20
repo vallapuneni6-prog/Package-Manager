@@ -16,6 +16,7 @@ export interface ThermalInvoiceData {
   branchAddress?: string;
   branchPhone?: string;
   branchGstin?: string;
+  branchLogoDataUrl?: string;
 }
 
 export const SALON_LOGO_URL =
@@ -49,7 +50,9 @@ export function buildWhatsAppChatUrl(mobileNo: string): string {
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
@@ -83,12 +86,38 @@ export function createMonochromeLogoCanvas(
   try {
     const imageData = oCtx.getImageData(0, 0, targetWidth, targetHeight);
     const px = imageData.data;
+
+    // Detect inverted logos (e.g., white text on a solid dark background)
+    let opaqueCount = 0;
+    let darkCount = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const a = px[i + 3];
+      if (a < 40) continue;
+      opaqueCount += 1;
+      const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      if (lum < 128) darkCount += 1;
+    }
+    const shouldInvert = opaqueCount > 0 && darkCount / opaqueCount > 0.75;
+
     for (let i = 0; i < px.length; i += 4) {
       const r = px[i];
       const g = px[i + 1];
       const b = px[i + 2];
-      // Perceptual luminance
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const origAlpha = px[i + 3];
+
+      // Preserve existing PNG transparency
+      if (origAlpha < 40) {
+        px[i] = 255;
+        px[i + 1] = 255;
+        px[i + 2] = 255;
+        px[i + 3] = transparentBg ? 0 : 255;
+        continue;
+      }
+
+      const alphaFactor = origAlpha / 255;
+      const rawLum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const lum = shouldInvert ? 255 - rawLum : rawLum;
+
       // Treat near-white and light-gray JPEG compression noise as pure white/transparent
       if (lum >= 210) {
         px[i] = 255;
@@ -100,10 +129,10 @@ export function createMonochromeLogoCanvas(
         px[i] = 0;
         px[i + 1] = 0;
         px[i + 2] = 0;
-        px[i + 3] = 255;
+        px[i + 3] = transparentBg ? Math.round(alphaFactor * 255) : 255;
       } else {
         // Smooth anti-aliased edge between 165..210
-        const inkStrength = 1 - (lum - 165) / (210 - 165);
+        const inkStrength = (1 - (lum - 165) / (210 - 165)) * alphaFactor;
         if (transparentBg) {
           px[i] = 0;
           px[i + 1] = 0;
@@ -124,6 +153,119 @@ export function createMonochromeLogoCanvas(
   }
 
   return offscreen;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read the selected image file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function fitDimensions(
+  naturalW: number,
+  naturalH: number,
+  maxW: number,
+  maxH: number
+): { width: number; height: number } {
+  const ratio = Math.min(maxW / naturalW, maxH / naturalH, 1);
+  return {
+    width: Math.max(1, Math.round(naturalW * ratio)),
+    height: Math.max(1, Math.round(naturalH * ratio)),
+  };
+}
+
+function trimTransparentCanvas(source: HTMLCanvasElement, pad = 2): HTMLCanvasElement | null {
+  const ctx = source.getContext('2d');
+  if (!ctx) return source;
+  const { width, height } = source;
+  const data = ctx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const alpha = data[(y * width + x) * 4 + 3];
+      if (alpha > 15) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return null;
+  }
+
+  const cropX = Math.max(0, minX - pad);
+  const cropY = Math.max(0, minY - pad);
+  const cropW = Math.min(width - cropX, maxX - minX + 1 + pad * 2);
+  const cropH = Math.min(height - cropY, maxY - minY + 1 + pad * 2);
+
+  const trimmed = document.createElement('canvas');
+  trimmed.width = cropW;
+  trimmed.height = cropH;
+  const tCtx = trimmed.getContext('2d');
+  if (!tCtx) return source;
+  tCtx.drawImage(source, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  return trimmed;
+}
+
+export const MAX_BRANCH_LOGO_DATA_URL_LENGTH = 120000;
+
+/**
+ * Converts any uploaded branch logo (PNG/JPG/WebP/SVG, color, transparent, or light-on-dark)
+ * into a crisp pure-black transparent PNG data URL sized for thermal printing & Firestore storage.
+ */
+export async function convertUploadedLogoToThermalDataUrl(file: File): Promise<string> {
+  const isImage =
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp|svg|gif|bmp)$/i.test(file.name);
+  if (!isImage) {
+    throw new Error('Please upload an image file (PNG, JPG, WebP, or SVG).');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Logo image must be smaller than 5 MB.');
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(rawDataUrl);
+  if (!img || img.naturalWidth < 1 || img.naturalHeight < 1) {
+    throw new Error('Unable to load that image. Please try a PNG or JPG file.');
+  }
+
+  const attemptSizes: [number, number][] = [
+    [420, 160],
+    [280, 110],
+  ];
+
+  for (const [maxW, maxH] of attemptSizes) {
+    const dims = fitDimensions(img.naturalWidth, img.naturalHeight, maxW, maxH);
+    const mono = createMonochromeLogoCanvas(img, dims.width, dims.height, true);
+    const trimmed = trimTransparentCanvas(mono, 2);
+    if (!trimmed) {
+      throw new Error('Could not detect any logo shapes in that image. Please try another file.');
+    }
+    const dataUrl = trimmed.toDataURL('image/png');
+    if (dataUrl.length <= 100000 || (maxW === 280 && dataUrl.length <= MAX_BRANCH_LOGO_DATA_URL_LENGTH)) {
+      return dataUrl;
+    }
+  }
+
+  throw new Error('This logo is too detailed for thermal receipt storage. Try a simpler logo PNG.');
 }
 
 export async function getPureBlackLogoDataUrl(): Promise<string | null> {
@@ -220,19 +362,35 @@ export async function renderThermalInvoiceBlob(
     }
   }
 
-  const logoImg = await loadImage(SALON_LOGO_URL);
+  const customLogoSrc = (data.branchLogoDataUrl || '').trim();
+  const isCustomLogo = Boolean(customLogoSrc);
+  const logoImg = await loadImage(isCustomLogo ? customLogoSrc : SALON_LOGO_URL);
+  const hasUsableLogo = Boolean(
+    logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0
+  );
 
   const logicalWidth = 340;
   const padX = 18;
   const contentWidth = logicalWidth - padX * 2;
   const rightX = logicalWidth - padX;
 
-  const logoDrawWidth = Math.round(contentWidth * 0.78);
+  const maxLogoW = Math.round(contentWidth * 0.78);
+  const maxLogoH = 72;
+  let logoDrawWidth = maxLogoW;
   let logoDrawHeight = 56;
-  if (logoImg && logoImg.naturalWidth > 20 && logoImg.naturalHeight > 20) {
-    logoDrawHeight = Math.round(
-      (logoDrawWidth * logoImg.naturalHeight) / logoImg.naturalWidth
-    );
+  if (hasUsableLogo && logoImg) {
+    if (isCustomLogo) {
+      const ratio = Math.min(
+        maxLogoW / logoImg.naturalWidth,
+        maxLogoH / logoImg.naturalHeight
+      );
+      logoDrawWidth = Math.max(1, Math.round(logoImg.naturalWidth * ratio));
+      logoDrawHeight = Math.max(1, Math.round(logoImg.naturalHeight * ratio));
+    } else {
+      logoDrawHeight = Math.round(
+        (logoDrawWidth * logoImg.naturalHeight) / logoImg.naturalWidth
+      );
+    }
   }
   const logoDrawX = Math.round((logicalWidth - logoDrawWidth) / 2);
 
@@ -272,10 +430,11 @@ export async function renderThermalInvoiceBlob(
     metaLines.push(`PHONE: ${phoneText}`);
   }
 
-  const logoSectionHeight =
-    logoImg && logoImg.naturalWidth > 20 && logoImg.naturalHeight > 20
-      ? logoDrawHeight + 10
-      : 24 + 20;
+  const logoSectionHeight = hasUsableLogo
+    ? logoDrawHeight + 10
+    : isCustomLogo
+    ? 0
+    : 24 + 20;
 
   const detailsHeight =
     (branchTitle ? 20 : 0) +
@@ -333,17 +492,21 @@ export async function renderThermalInvoiceBlob(
 
   let curY = 16;
 
-  // 1. Shared Pure Black Naturals Logo (transparent bg, zero grayshade) + Dynamic Branch Details
-  if (logoImg && logoImg.naturalWidth > 20 && logoImg.naturalHeight > 20) {
-    const bwLogo = createMonochromeLogoCanvas(
-      logoImg,
-      logoDrawWidth * scale,
-      logoDrawHeight * scale,
-      true
-    );
-    ctx.drawImage(bwLogo, logoDrawX, curY, logoDrawWidth, logoDrawHeight);
+  // 1. Branch Custom Pure Black Logo (drawn directly) or Default Naturals Logo + Branch Details
+  if (hasUsableLogo && logoImg) {
+    if (isCustomLogo) {
+      ctx.drawImage(logoImg, logoDrawX, curY, logoDrawWidth, logoDrawHeight);
+    } else {
+      const bwLogo = createMonochromeLogoCanvas(
+        logoImg,
+        logoDrawWidth * scale,
+        logoDrawHeight * scale,
+        true
+      );
+      ctx.drawImage(bwLogo, logoDrawX, curY, logoDrawWidth, logoDrawHeight);
+    }
     curY += logoDrawHeight + 10;
-  } else {
+  } else if (!isCustomLogo) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#000000';

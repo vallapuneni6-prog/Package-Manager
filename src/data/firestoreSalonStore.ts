@@ -529,6 +529,7 @@ export async function createBranchInFirestore(payload: {
   address?: string;
   phone?: string;
   gstin?: string;
+  logoDataUrl?: string;
 }): Promise<SalonBranch> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
@@ -541,6 +542,10 @@ export async function createBranchInFirestore(payload: {
   }
   const branchId = (payload.id?.trim() || makeBranchId(branchName)).slice(0, 120);
   const path = `branches/${branchId}`;
+  const cleanLogo = (payload.logoDataUrl || '').trim();
+  if (cleanLogo.length > 120000) {
+    throw new Error('Branch logo is too large. Please upload a simpler image.');
+  }
   const docData: SalonBranch = {
     id: branchId,
     name: branchName,
@@ -548,6 +553,7 @@ export async function createBranchInFirestore(payload: {
     address: (payload.address?.trim() || '').slice(0, 300),
     phone: (payload.phone?.trim() || '').slice(0, 20),
     gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
+    ...(cleanLogo ? { logoDataUrl: cleanLogo } : {}),
     createdAt: new Date().toISOString(),
     createdBy: uid,
   };
@@ -568,6 +574,7 @@ export async function updateBranchInFirestore(
     address?: string;
     phone?: string;
     gstin?: string;
+    logoDataUrl?: string;
   }
 ): Promise<void> {
   const uid = auth.currentUser?.uid;
@@ -580,16 +587,24 @@ export async function updateBranchInFirestore(
     throw new Error('Enter a valid branch name.');
   }
   const path = `branches/${branchId}`;
+  const updatePayload: Record<string, string> = {
+    name: branchName,
+    code: (payload.code?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || '').slice(0, 16),
+    address: (payload.address?.trim() || '').slice(0, 300),
+    phone: (payload.phone?.trim() || '').slice(0, 20),
+    gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
+    updatedAt: new Date().toISOString(),
+    updatedBy: uid,
+  };
+  if (payload.logoDataUrl !== undefined) {
+    const cleanLogo = payload.logoDataUrl.trim();
+    if (cleanLogo.length > 120000) {
+      throw new Error('Branch logo is too large. Please upload a simpler image.');
+    }
+    updatePayload.logoDataUrl = cleanLogo;
+  }
   try {
-    await updateDoc(doc(db, 'branches', branchId), {
-      name: branchName,
-      code: (payload.code?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || '').slice(0, 16),
-      address: (payload.address?.trim() || '').slice(0, 300),
-      phone: (payload.phone?.trim() || '').slice(0, 20),
-      gstin: (payload.gstin?.trim().toUpperCase() || '').slice(0, 30),
-      updatedAt: new Date().toISOString(),
-      updatedBy: uid,
-    });
+    await updateDoc(doc(db, 'branches', branchId), updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

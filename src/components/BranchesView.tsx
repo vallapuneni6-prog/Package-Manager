@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Building2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Building2, Image as ImageIcon, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import {
   DEFAULT_BRANCH_ID,
   DEFAULT_BRANCH_NAME,
@@ -13,6 +13,7 @@ import {
   SalonBranch,
   SoldPackage,
 } from '../types/salon';
+import { convertUploadedLogoToThermalDataUrl } from '../utils/thermalInvoicePdf';
 
 interface BranchesViewProps {
   branches: SalonBranch[];
@@ -28,6 +29,7 @@ interface BranchesViewProps {
     address?: string;
     phone?: string;
     gstin?: string;
+    logoDataUrl?: string;
   }) => Promise<void>;
   onUpdateBranch: (
     branchId: string,
@@ -37,6 +39,7 @@ interface BranchesViewProps {
       address?: string;
       phone?: string;
       gstin?: string;
+      logoDataUrl?: string;
     }
   ) => Promise<void>;
   onDeleteBranch: (branch: SalonBranch) => Promise<void>;
@@ -68,6 +71,10 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
   const [phone, setPhone] = useState('');
   const [gstin, setGstin] = useState('');
   const [address, setAddress] = useState('');
+  const [logoDataUrl, setLogoDataUrl] = useState('');
+  const [logoError, setLogoError] = useState('');
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -85,6 +92,10 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
       setPhone('');
       setGstin('');
       setAddress('');
+      setLogoDataUrl('');
+      setLogoError('');
+      setIsProcessingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
       setFormError('');
       setIsSaving(false);
     }
@@ -171,6 +182,10 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
     setPhone('');
     setGstin('');
     setAddress('');
+    setLogoDataUrl('');
+    setLogoError('');
+    setIsProcessingLogo(false);
+    if (logoInputRef.current) logoInputRef.current.value = '';
     setFormError('');
     setIsFormOpen(true);
   };
@@ -182,13 +197,41 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
     setPhone(branch.phone || '');
     setGstin(branch.gstin || '');
     setAddress(branch.address || '');
+    setLogoDataUrl(branch.logoDataUrl || '');
+    setLogoError('');
+    setIsProcessingLogo(false);
+    if (logoInputRef.current) logoInputRef.current.value = '';
     setFormError('');
     setIsFormOpen(true);
   };
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoError('');
+    setIsProcessingLogo(true);
+    try {
+      const converted = await convertUploadedLogoToThermalDataUrl(file);
+      setLogoDataUrl(converted);
+    } catch (err) {
+      setLogoError(
+        err instanceof Error ? err.message : 'Unable to process logo image.'
+      );
+    } finally {
+      setIsProcessingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    setLogoDataUrl('');
+    setLogoError('');
+    if (logoInputRef.current) logoInputRef.current.value = '';
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSaving) return;
+    if (isSaving || isProcessingLogo) return;
 
     const cleanName = name.trim();
     if (!cleanName) {
@@ -212,6 +255,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
           phone: phone.trim(),
           gstin: gstin.trim(),
           address: address.trim(),
+          logoDataUrl,
         });
       } else {
         await onCreateBranch({
@@ -221,6 +265,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
           phone: phone.trim(),
           gstin: gstin.trim(),
           address: address.trim(),
+          logoDataUrl,
         });
       }
       setIsFormOpen(false);
@@ -442,12 +487,29 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                   return (
                     <tr key={branch.id} className="hover:bg-slate-50/90 transition-colors">
                       <td className="py-3.5 px-5 whitespace-nowrap">
-                        <span className="font-medium text-slate-900 block">
-                          {branch.name}
-                        </span>
-                        <span className="text-xs font-mono text-slate-500">
-                          {branch.code ? `${branch.code} · ` : ''}ID: {branch.id}
-                        </span>
+                        <div className="flex items-center gap-3">
+                          {branch.logoDataUrl ? (
+                            <div
+                              className="w-12 h-8 bg-white border border-slate-200 rounded flex items-center justify-center p-1 shrink-0"
+                              title="Custom B&W thermal logo"
+                            >
+                              <img
+                                src={branch.logoDataUrl}
+                                alt={`${branch.name} logo`}
+                                className="max-w-full max-h-full object-contain"
+                              />
+                            </div>
+                          ) : null}
+                          <div className="min-w-0">
+                            <span className="font-medium text-slate-900 block">
+                              {branch.name}
+                            </span>
+                            <span className="text-xs font-mono text-slate-500">
+                              {branch.code ? `${branch.code} · ` : ''}ID: {branch.id}
+                              {branch.logoDataUrl ? ' · Custom logo' : ''}
+                            </span>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3.5 px-5 text-xs text-slate-600 max-w-xs">
                         <span className="block truncate">
@@ -522,8 +584,8 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
           aria-modal="true"
           aria-labelledby="branch-modal-title"
         >
-          <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+          <div className="w-full max-w-lg max-h-[90vh] flex flex-col bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
               <div>
                 <h2
                   id="branch-modal-title"
@@ -545,7 +607,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
               {formError && (
                 <div
                   role="alert"
@@ -641,10 +703,90 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                 />
               </div>
 
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="branch-logo-input"
+                    className="block text-sm font-medium text-slate-800"
+                  >
+                    Branch Logo (Optional)
+                  </label>
+                  {logoDataUrl && (
+                    <span className="text-[11px] font-medium text-slate-500">
+                      B&amp;W thermal ready
+                    </span>
+                  )}
+                </div>
+
+                <input
+                  ref={logoInputRef}
+                  id="branch-logo-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml,image/*"
+                  onChange={handleLogoFileChange}
+                  className="hidden"
+                />
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/70">
+                  <div className="w-full sm:w-44 h-16 bg-white border border-slate-300 rounded-md flex items-center justify-center p-2 shrink-0">
+                    {isProcessingLogo ? (
+                      <span className="text-xs text-slate-500">Converting to B&amp;W...</span>
+                    ) : logoDataUrl ? (
+                      <img
+                        src={logoDataUrl}
+                        alt="Branch thermal logo preview"
+                        className="max-w-full max-h-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-0.5 text-slate-400">
+                        <ImageIcon className="w-4 h-4" aria-hidden="true" />
+                        <span className="text-[11px]">Default Naturals</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isProcessingLogo || isSaving}
+                        onClick={() => logoInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        {logoDataUrl ? 'Change Logo' : 'Upload Logo'}
+                      </button>
+
+                      {logoDataUrl && (
+                        <button
+                          type="button"
+                          disabled={isProcessingLogo || isSaving}
+                          onClick={handleRemoveLogo}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          Remove Logo
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      Auto-converted to black &amp; white for thermal print. Leave empty to use the Naturals logo.
+                    </p>
+                  </div>
+                </div>
+
+                {logoError && (
+                  <p role="alert" className="text-xs font-medium text-red-700">
+                    {logoError}
+                  </p>
+                )}
+              </div>
+
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isProcessingLogo}
                   onClick={() => setIsFormOpen(false)}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
@@ -652,7 +794,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSaving}
+                  disabled={isSaving || isProcessingLogo}
                   className="px-5 py-2 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {isSaving

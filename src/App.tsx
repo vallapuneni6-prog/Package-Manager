@@ -354,6 +354,7 @@ export default function App() {
     address?: string;
     phone?: string;
     gstin?: string;
+    logoDataUrl?: string;
   }) => {
     const created = await createBranchInFirestore(payload);
     setToastMessage(`Added salon branch ${created.name}.`);
@@ -367,6 +368,7 @@ export default function App() {
       address?: string;
       phone?: string;
       gstin?: string;
+      logoDataUrl?: string;
     }
   ) => {
     await updateBranchInFirestore(branchId, payload);
@@ -527,6 +529,7 @@ export default function App() {
     branchAddress: staffAccess.branchDetails?.address,
     branchPhone: staffAccess.branchDetails?.phone,
     branchGstin: staffAccess.branchDetails?.gstin,
+    branchLogoDataUrl: staffAccess.branchDetails?.logoDataUrl,
     role: staffAccess.isOwner ? 'owner' : 'manager',
     isOwnerAccount: staffAccess.isOwner,
     canCrud,
