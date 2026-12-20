@@ -32,6 +32,7 @@ import {
 import {
   buildWhatsAppChatUrl,
   copyInvoiceImageOnly,
+  renderThermalInvoiceBlob,
   shareInvoiceImageOnWhatsApp,
 } from '../utils/thermalInvoicePdf';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
@@ -97,6 +98,25 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
 
   const [invoiceSnapshot, setInvoiceSnapshot] = useState<InvoiceSnapshot | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const invoiceBlobRef = useRef<Blob | null>(null);
+
+  useEffect(() => {
+    invoiceBlobRef.current = null;
+    if (!invoiceSnapshot) return;
+    let cancelled = false;
+    void renderThermalInvoiceBlob(invoiceSnapshot)
+      .then((blob) => {
+        if (!cancelled) {
+          invoiceBlobRef.current = blob;
+        }
+      })
+      .catch(() => {
+        // Fallback renders on click if pre-render fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceSnapshot]);
 
   const [activeTab, setActiveTab] = useState<'dashboard' | 'packages'>('dashboard');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -108,6 +128,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const [hydratedServices, setHydratedServices] = useState<
     Record<string, { sig: string; items: SoldServiceItem[] }>
   >({});
+  const hydratedSigsRef = useRef<Record<string, string>>({});
+  const inFlightSigsRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     const syncToday = () => {
@@ -128,37 +150,38 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         : false;
       if (!assignedToday && !updatedToday) return false;
       const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
-      return hydratedServices[pkg.id]?.sig !== sig;
+      if (hydratedSigsRef.current[pkg.id] === sig) return false;
+      if (inFlightSigsRef.current[pkg.id] === sig) return false;
+      return true;
     });
 
     if (toFetch.length === 0) return;
-    let cancelled = false;
 
-    Promise.all(
-      toFetch.map(async (pkg) => {
-        const items = await fetchSoldPackageServices(pkg.id);
-        const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
-        return { id: pkg.id, sig, items };
-      })
-    )
-      .then((results) => {
-        if (cancelled) return;
-        setHydratedServices((prev) => {
-          const next = { ...prev };
-          for (const entry of results) {
-            next[entry.id] = { sig: entry.sig, items: entry.items };
+    toFetch.forEach((pkg) => {
+      const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
+      inFlightSigsRef.current[pkg.id] = sig;
+
+      fetchSoldPackageServices(pkg.id)
+        .then((items) => {
+          if (inFlightSigsRef.current[pkg.id] === sig) {
+            delete inFlightSigsRef.current[pkg.id];
           }
-          return next;
+          if (items.length > 0) {
+            hydratedSigsRef.current[pkg.id] = sig;
+          }
+          setHydratedServices((prev) => ({
+            ...prev,
+            [pkg.id]: { sig, items },
+          }));
+        })
+        .catch((err) => {
+          if (inFlightSigsRef.current[pkg.id] === sig) {
+            delete inFlightSigsRef.current[pkg.id];
+          }
+          console.error('Failed to load today service items for package:', pkg.id, err);
         });
-      })
-      .catch(() => {
-        // Leave existing totals displayed if a background subcollection read fails
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [db.soldPackages, todayYmd, hydratedServices]);
+    });
+  }, [db.soldPackages, todayYmd]);
 
   const todayStats = useMemo(() => {
     let totalPackageValueToday = 0;
@@ -167,7 +190,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     let serviceEntriesCount = 0;
 
     for (const pkg of db.soldPackages) {
-      if (parseDateToYmd(pkg.assignedAt) === todayYmd) {
+      const assignedToday = parseDateToYmd(pkg.assignedAt) === todayYmd;
+      if (assignedToday) {
         totalPackageValueToday += Number(pkg.packageValue) || 0;
         newPackagesCount += 1;
       }
@@ -176,15 +200,22 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         pkg.services.length > 0
           ? pkg.services
           : hydratedServices[pkg.id]?.items ?? [];
-      for (const srv of items) {
-        const srvDate = parseDateToYmd(srv.date || srv.createdAt || pkg.assignedAt);
-        if (srvDate === todayYmd) {
-          const amount = Number(srv.priceInclGst) || 0;
-          if (amount > 0) {
-            totalServiceValueToday += amount;
-            serviceEntriesCount += 1;
+
+      if (items.length > 0) {
+        for (const srv of items) {
+          const srvDate = parseDateToYmd(srv.date || srv.createdAt || pkg.assignedAt);
+          if (srvDate === todayYmd) {
+            const amount = Number(srv.priceInclGst) || 0;
+            if (amount > 0) {
+              totalServiceValueToday += amount;
+              serviceEntriesCount += 1;
+            }
           }
         }
+      } else if (assignedToday && Number(pkg.servicesUsedTotal) > 0) {
+        // Fallback so initial services redeemed on packages sold today count immediately
+        totalServiceValueToday += Number(pkg.servicesUsedTotal) || 0;
+        serviceEntriesCount += Math.max(1, Number(pkg.servicesCount) || 1);
       }
     }
 
@@ -378,14 +409,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const handleShareWhatsApp = () => {
     if (!invoiceSnapshot) return;
     setShareNote('Copying invoice image & opening WhatsApp chat…');
-    void copyInvoiceImageOnly(invoiceSnapshot).then((status) => {
+    void copyInvoiceImageOnly(invoiceSnapshot, invoiceBlobRef.current).then((status) => {
       if (status === 'copied') {
         setShareNote(
-          'Invoice image copied & WhatsApp chat opened. Paste (Ctrl+V) in the chat to send the image.'
+          `Invoice image copied & chat opened for ${invoiceSnapshot.customerMobileNo}. Press Ctrl+V (Paste) in WhatsApp to send.`
         );
       } else if (status === 'downloaded') {
         setShareNote(
-          'Invoice image saved & WhatsApp chat opened. Attach the saved PNG image in the chat to send it.'
+          `Invoice image saved & chat opened for ${invoiceSnapshot.customerMobileNo}. Attach the saved PNG in WhatsApp to send.`
         );
       } else {
         setShareNote('Unable to prepare invoice image. Please try again.');
@@ -395,7 +426,10 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
 
   const handleMobileShareWhatsApp = async () => {
     if (!invoiceSnapshot) return;
-    const result = await shareInvoiceImageOnWhatsApp(invoiceSnapshot);
+    const result = await shareInvoiceImageOnWhatsApp(
+      invoiceSnapshot,
+      invoiceBlobRef.current
+    );
     setShareNote(result.message);
   };
 
@@ -865,8 +899,22 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </div>
 
             <p className="mt-2.5 w-full max-w-[340px] text-center text-[11px] text-slate-500 print:hidden">
-              {shareNote || 'Invoice saved in visit history for future reference.'}
+              {shareNote ||
+                (canNativeFileShare
+                  ? 'Shares the invoice image via your phone share sheet. You can also open the customer chat directly.'
+                  : 'Copies the invoice image & opens this customer’s WhatsApp chat — press Ctrl+V to attach and send.')}
             </p>
+            {canNativeFileShare && (
+              <a
+                href={buildWhatsAppChatUrl(invoiceSnapshot.customerMobileNo)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleShareWhatsApp}
+                className="mt-1.5 text-[11px] font-medium text-emerald-700 hover:underline print:hidden"
+              >
+                Open WhatsApp chat for {invoiceSnapshot.customerMobileNo}
+              </a>
+            )}
           </section>
         )}
 

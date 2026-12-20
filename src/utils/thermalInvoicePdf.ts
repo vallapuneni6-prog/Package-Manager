@@ -536,9 +536,10 @@ export interface WhatsAppImageShareResult {
  *   opens the customer's empty WhatsApp chat window directly so the image can be pasted/attached.
  */
 export async function shareInvoiceImageOnWhatsApp(
-  data: ThermalInvoiceData
+  data: ThermalInvoiceData,
+  preRenderedBlob?: Blob | null
 ): Promise<WhatsAppImageShareResult> {
-  const blob = await renderThermalInvoiceBlob(data);
+  const blob = preRenderedBlob ?? (await renderThermalInvoiceBlob(data));
   if (!blob) {
     return {
       mode: 'error',
@@ -576,62 +577,62 @@ export async function shareInvoiceImageOnWhatsApp(
     }
   }
 
-  // Copy PNG image directly to clipboard so user can press Ctrl+V in the WhatsApp chat
-  let copiedImage = false;
-  if (
-    typeof navigator !== 'undefined' &&
-    navigator.clipboard?.write &&
-    typeof ClipboardItem !== 'undefined'
-  ) {
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      copiedImage = true;
-    } catch {
-      copiedImage = false;
-    }
+  const status = await copyInvoiceImageOnly(data, blob);
+  if (status === 'copied') {
+    return {
+      mode: 'clipboard-and-chat',
+      message:
+        'Invoice image copied. Open the customer WhatsApp chat and press Paste (Ctrl+V) to send.',
+    };
   }
-
-  if (!copiedImage) {
-    triggerTempBlobDownload(blob, fileName);
+  if (status === 'downloaded') {
+    return {
+      mode: 'file-and-chat',
+      message:
+        'Invoice PNG downloaded. Attach the saved image in the customer WhatsApp chat to send.',
+    };
   }
-
-  // On click handlers tied to an <a> tag, navigation to wa.me/<phone> (NO text) opens natively.
-  return copiedImage
-    ? {
-        mode: 'clipboard-and-chat',
-        message:
-          'Invoice image copied & WhatsApp chat opened. Press Ctrl+V (Paste) in the chat to send the image.',
-      }
-    : {
-        mode: 'file-and-chat',
-        message:
-          'Invoice PNG prepared & WhatsApp chat opened. Attach the saved image in the chat to send it.',
-      };
+  return {
+    mode: 'error',
+    message: 'Unable to prepare invoice image. Please try again.',
+  };
 }
 
 /**
- * Copies the PNG image in the background immediately when clicking an <a href={wa.me}>
- * link so desktop browsers open the customer chat window without blocking popups.
+ * Initiates clipboard image write synchronously inside the click gesture before
+ * an <a href={wa.me} target="_blank"> tab steals focus, falling back to PNG download.
  */
 export async function copyInvoiceImageOnly(
-  data: ThermalInvoiceData
+  data: ThermalInvoiceData,
+  preRenderedBlob?: Blob | null
 ): Promise<'copied' | 'downloaded' | 'failed'> {
-  const blob = await renderThermalInvoiceBlob(data);
-  if (!blob) return 'failed';
-
-  if (
+  const canClipboardImage =
     typeof navigator !== 'undefined' &&
-    navigator.clipboard?.write &&
-    typeof ClipboardItem !== 'undefined'
-  ) {
+    Boolean(navigator.clipboard?.write) &&
+    typeof ClipboardItem !== 'undefined';
+
+  if (canClipboardImage) {
+    let resolvedBlob: Blob | null = preRenderedBlob ?? null;
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      const itemData: Blob | Promise<Blob> = preRenderedBlob
+        ? preRenderedBlob
+        : renderThermalInvoiceBlob(data).then((b) => {
+            resolvedBlob = b;
+            if (!b) throw new Error('Invoice image render failed');
+            return b;
+          });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': itemData })]);
       return 'copied';
     } catch {
-      // Fall back to saving PNG so user can attach it
+      const fallback = resolvedBlob ?? (await renderThermalInvoiceBlob(data));
+      if (!fallback) return 'failed';
+      triggerTempBlobDownload(fallback, buildInvoiceFileName(data));
+      return 'downloaded';
     }
   }
 
+  const blob = preRenderedBlob ?? (await renderThermalInvoiceBlob(data));
+  if (!blob) return 'failed';
   triggerTempBlobDownload(blob, buildInvoiceFileName(data));
   return 'downloaded';
 }

@@ -493,14 +493,15 @@ export async function fetchSoldPackageServices(
   try {
     const q = query(
       collection(db, 'soldPackages', soldPackageId, 'services'),
-      orderBy('createdAt', 'asc'),
       limit(200)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      ...(d.data() as SoldServiceItem),
-      id: d.id,
-    }));
+    return snap.docs
+      .map((d) => ({
+        ...(d.data() as SoldServiceItem),
+        id: d.id,
+      }))
+      .sort((a, b) => (a.createdAt || a.date || '').localeCompare(b.createdAt || b.date || ''));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }

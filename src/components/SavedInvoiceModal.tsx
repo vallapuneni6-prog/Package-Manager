@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, MessageCircle, X } from 'lucide-react';
 import { formatDateShort } from '../data/salonStore';
 import {
   buildWhatsAppChatUrl,
   copyInvoiceImageOnly,
+  renderThermalInvoiceBlob,
   shareInvoiceImageOnWhatsApp,
   ThermalInvoiceData,
 } from '../utils/thermalInvoicePdf';
@@ -20,6 +21,26 @@ export const SavedInvoiceModal: React.FC<SavedInvoiceModalProps> = ({
 }) => {
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
+  const invoiceBlobRef = useRef<Blob | null>(null);
+
+  useEffect(() => {
+    invoiceBlobRef.current = null;
+    setShareNote(null);
+    if (!invoice) return;
+    let cancelled = false;
+    void renderThermalInvoiceBlob(invoice)
+      .then((blob) => {
+        if (!cancelled) {
+          invoiceBlobRef.current = blob;
+        }
+      })
+      .catch(() => {
+        // Fallback renders on click if pre-render fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoice]);
 
   if (!invoice) return null;
 
@@ -35,14 +56,14 @@ export const SavedInvoiceModal: React.FC<SavedInvoiceModalProps> = ({
 
   const handleDesktopWhatsAppClick = () => {
     setShareNote('Copying invoice image & opening WhatsApp chat…');
-    void copyInvoiceImageOnly(invoice).then((status) => {
+    void copyInvoiceImageOnly(invoice, invoiceBlobRef.current).then((status) => {
       if (status === 'copied') {
         setShareNote(
-          'Invoice image copied & WhatsApp chat opened. Paste (Ctrl+V) in the chat to send the image.'
+          `Invoice image copied & chat opened for ${invoice.customerMobileNo}. Press Ctrl+V (Paste) in WhatsApp to send.`
         );
       } else if (status === 'downloaded') {
         setShareNote(
-          'Invoice image saved & WhatsApp chat opened. Attach the saved PNG image in the chat to send it.'
+          `Invoice image saved & chat opened for ${invoice.customerMobileNo}. Attach the saved PNG in WhatsApp to send.`
         );
       } else {
         setShareNote('Unable to prepare invoice image. Please try again.');
@@ -54,7 +75,10 @@ export const SavedInvoiceModal: React.FC<SavedInvoiceModalProps> = ({
     if (isSharing) return;
     setIsSharing(true);
     try {
-      const result = await shareInvoiceImageOnWhatsApp(invoice);
+      const result = await shareInvoiceImageOnWhatsApp(
+        invoice,
+        invoiceBlobRef.current
+      );
       setShareNote(result.message);
     } finally {
       setIsSharing(false);
