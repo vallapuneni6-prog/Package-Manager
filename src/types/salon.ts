@@ -112,6 +112,24 @@ export interface SoldPackage {
   updatedAt?: string;
 }
 
+export interface RegularInvoice {
+  id: string;
+  receiptNo: string;
+  branchId?: string;
+  branchName?: string;
+  customerId: string;
+  customerMobileNo: string;
+  customerName: string;
+  serviceValue: number;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+  createdBy: string;
+  createdByName?: string;
+  updatedBy?: string;
+  updatedByName?: string;
+  updatedAt?: string;
+}
+
 export type UserRole = 'manager' | 'owner';
 
 export interface ManagerSession {
@@ -139,10 +157,12 @@ export interface SalonDatabaseState {
   managers: ManagerAccount[];
   owners: OwnerAccount[];
   soldPackages: SoldPackage[];
+  regularInvoices: RegularInvoice[];
 }
 
 export type OwnerSidebarTab =
   | 'dashboard'
+  | 'regular-bills'
   | 'customer-performance'
   | 'branches'
   | 'managers'

@@ -99,7 +99,9 @@ export const SavedInvoiceModal: React.FC<SavedInvoiceModalProps> = ({
               id="saved-invoice-modal-title"
               className="font-display text-base font-semibold text-slate-900 truncate"
             >
-              Saved Visit Invoice
+              {invoice.invoiceKind === 'regular'
+                ? 'Saved Service Invoice'
+                : 'Saved Visit Invoice'}
             </h2>
             <p className="text-xs font-mono text-slate-500 mt-0.5 truncate">
               {invoice.receiptNo} · {formatDateShort(`${invoice.date}T12:00:00`)}

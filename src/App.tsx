@@ -7,6 +7,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  ReceiptText,
   Scissors,
   ShieldCheck,
   UserCog,
@@ -22,6 +23,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
 import { ManagersView } from './components/ManagersView';
 import { OwnerDashboardView } from './components/OwnerDashboardView';
+import { OwnerRegularBillsView } from './components/OwnerRegularBillsView';
 import { OwnersView } from './components/OwnersView';
 import { ServiceHistoryModal } from './components/ServiceHistoryModal';
 import { auth, emailToUsername } from './firebase';
@@ -37,10 +39,13 @@ import {
   createBranchInFirestore,
   createManagerInFirestore,
   createOwnerInFirestore,
+  createRegularInvoiceInFirestore,
   deleteBranchInFirestore,
   deleteOwnerInFirestore,
+  deleteRegularInvoiceInFirestore,
   deleteSoldPackageInFirestore,
   importSoldPackagesInFirestore,
+  OwnerUpdateRegularInvoiceInput,
   OwnerUpdateSoldPackageInput,
   quickAssignPackageInFirestore,
   resolveStaffAccess,
@@ -50,9 +55,11 @@ import {
   subscribeManagers,
   subscribeOwners,
   subscribePackages,
+  subscribeRegularInvoices,
   subscribeSoldPackages,
   updateBranchInFirestore,
   updateManagerBranchInFirestore,
+  updateRegularInvoiceInFirestore,
   updateSoldPackageByOwnerInFirestore,
   updateSoldPackageServiceInFirestore,
 } from './data/salonDataClient';
@@ -78,6 +85,7 @@ const EMPTY_DB: SalonDatabaseState = {
   managers: [],
   owners: [],
   soldPackages: [],
+  regularInvoices: [],
 };
 
 type AppAuthUser = {
@@ -215,6 +223,13 @@ export default function App() {
       setSyncError,
       managerBranchScope
     );
+    const unsubRegular = subscribeRegularInvoices(
+      (regularInvoices) => {
+        setDb((prev) => ({ ...prev, regularInvoices }));
+      },
+      setSyncError,
+      managerBranchScope
+    );
     const unsubCust = subscribeCustomers(
       (customers) => {
         setDb((prev) => ({ ...prev, customers }));
@@ -255,6 +270,7 @@ export default function App() {
 
     return () => {
       unsubSold();
+      unsubRegular();
       unsubCust();
       unsubPkg();
       unsubBranches();
@@ -325,6 +341,28 @@ export default function App() {
       gstin: staffAccess?.branchDetails?.gstin,
     };
     return quickAssignPackageInFirestore(db.soldPackages, {
+      ...payload,
+      actorName: actorDisplayName,
+      branch: managerBranch,
+      existingRegularInvoices: db.regularInvoices,
+    });
+  };
+
+  const handleCreateRegularInvoice = async (payload: {
+    customerMobileNo: string;
+    customerName: string;
+    serviceValue: number;
+    date: string;
+  }) => {
+    const managerBranch: BranchRef = {
+      id: staffAccess?.branchId || DEFAULT_BRANCH_ID,
+      name: staffAccess?.branchName || DEFAULT_BRANCH_NAME,
+      code: staffAccess?.branchDetails?.code || 'SLN',
+      address: staffAccess?.branchDetails?.address,
+      phone: staffAccess?.branchDetails?.phone,
+      gstin: staffAccess?.branchDetails?.gstin,
+    };
+    return createRegularInvoiceInFirestore(db.soldPackages, db.regularInvoices, {
       ...payload,
       actorName: actorDisplayName,
       branch: managerBranch,
@@ -498,6 +536,28 @@ export default function App() {
     );
   };
 
+  const handleOwnerUpdateRegularInvoice = async (
+    invoiceId: string,
+    input: OwnerUpdateRegularInvoiceInput
+  ) => {
+    assertCanCrud();
+    await updateRegularInvoiceInFirestore(invoiceId, input, actorDisplayName);
+    setToastMessage(
+      `Updated regular bill ${input.receiptNo} for ${input.customerName}.`
+    );
+  };
+
+  const handleOwnerDeleteRegularInvoice = async (invoiceId: string) => {
+    assertCanCrud();
+    const target = db.regularInvoices.find((ri) => ri.id === invoiceId);
+    await deleteRegularInvoiceInFirestore(invoiceId);
+    setToastMessage(
+      target
+        ? `Deleted regular bill ${target.receiptNo} (${target.customerName}).`
+        : 'Deleted regular bill.'
+    );
+  };
+
   if (!authReady || (firebaseUser && isResolvingAccess)) {
     return (
       <div className="min-h-screen bg-[#f5f7fa] flex items-center justify-center p-6">
@@ -556,6 +616,7 @@ export default function App() {
         onLogout={handleLogout}
         onUpdatePackageService={handleUpdatePackageService}
         onQuickAssignPackage={handleQuickAssignPackage}
+        onCreateRegularInvoice={handleCreateRegularInvoice}
       />
     );
   }
@@ -566,6 +627,7 @@ export default function App() {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'regular-bills', label: 'Regular Bills', icon: ReceiptText },
     { id: 'customer-performance', label: 'Customer Performance', icon: BarChart3 },
     { id: 'branches', label: 'Branches', icon: Building2 },
     { id: 'managers', label: 'Managers', icon: UserCog },
@@ -687,6 +749,8 @@ export default function App() {
               <h1 className="font-display font-semibold text-slate-900 truncate">
                 {activeTab === 'dashboard'
                   ? 'Dashboard'
+                  : activeTab === 'regular-bills'
+                  ? 'Regular Bills'
                   : activeTab === 'customer-performance'
                   ? 'Customer Performance'
                   : activeTab === 'branches'
@@ -735,9 +799,21 @@ export default function App() {
               onCreateOwner={handleCreateOwner}
               onDeleteOwner={handleDeleteOwner}
             />
+          ) : activeTab === 'regular-bills' ? (
+            <OwnerRegularBillsView
+              regularInvoices={db.regularInvoices}
+              customers={db.customers}
+              branches={db.branches}
+              managers={db.managers}
+              owners={db.owners}
+              canCrud={canCrud}
+              onUpdateRegularInvoice={handleOwnerUpdateRegularInvoice}
+              onDeleteRegularInvoice={handleOwnerDeleteRegularInvoice}
+            />
           ) : activeTab === 'customer-performance' ? (
             <CustomerPerformanceView
               soldPackages={db.soldPackages}
+              regularInvoices={db.regularInvoices}
               branches={db.branches}
               managers={db.managers}
               owners={db.owners}
@@ -768,6 +844,7 @@ export default function App() {
           ) : (
             <OwnerDashboardView
               soldPackages={db.soldPackages}
+              regularInvoices={db.regularInvoices}
               managers={db.managers}
               owners={db.owners}
               branches={db.branches}

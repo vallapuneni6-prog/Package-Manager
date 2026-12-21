@@ -401,6 +401,94 @@
         }
       },
       "required": ["id", "serviceName", "priceInclGst", "date", "createdAt", "createdBy"]
+    },
+    "RegularInvoice": {
+      "title": "RegularInvoice",
+      "description": "Standalone regular salon service invoice kept separate from package invoices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiptNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "branchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerMobileNo": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{10}$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "serviceValue": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "receiptNo",
+        "branchId",
+        "branchName",
+        "customerId",
+        "customerMobileNo",
+        "customerName",
+        "serviceValue",
+        "date",
+        "createdAt",
+        "createdBy"
+      ]
     }
   },
   "firestore": {
@@ -431,6 +519,10 @@
     "/soldPackages/{soldPackageId}/services/{serviceId}": {
       "schema": { "$ref": "#/entities/SoldServiceItem" },
       "description": "Chronological service visit deductions belonging to a sold package."
+    },
+    "/regularInvoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/RegularInvoice" },
+      "description": "Standalone regular salon service invoices separate from package invoices."
     }
   }
 }

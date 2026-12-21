@@ -150,14 +150,14 @@ export function getSoldPackageServicesUsed(pkg: SoldPackage): number {
 }
 
 export function getNextReceiptNo(
-  soldPackages: SoldPackage[],
+  existingRecords: { receiptNo: string }[],
   prefix = 'SLN'
 ): string {
   const cleanPrefix = (prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'SLN').slice(0, 8);
   const pattern = new RegExp(`^${cleanPrefix}-(\\d+)$`, 'i');
   let maxNum = 1000;
-  for (const sp of soldPackages) {
-    const match = pattern.exec(sp.receiptNo.trim());
+  for (const rec of existingRecords) {
+    const match = pattern.exec(rec.receiptNo.trim());
     if (match) {
       const n = Number(match[1]);
       if (Number.isFinite(n) && n > maxNum) {

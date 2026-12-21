@@ -18,9 +18,16 @@ import {
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
   ImportedPackageInput,
+  parseDateToYmd,
   resolveStaffTag,
 } from '../data/salonStore';
-import { ManagerAccount, OwnerAccount, SalonBranch, SoldPackage } from '../types/salon';
+import {
+  ManagerAccount,
+  OwnerAccount,
+  RegularInvoice,
+  SalonBranch,
+  SoldPackage,
+} from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
 import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
 import { ImportPackagesModal } from './ImportPackagesModal';
@@ -28,6 +35,7 @@ import { OwnerEditPackageModal } from './OwnerEditPackageModal';
 
 interface OwnerDashboardViewProps {
   soldPackages: SoldPackage[];
+  regularInvoices?: RegularInvoice[];
   managers: ManagerAccount[];
   owners?: OwnerAccount[];
   branches: SalonBranch[];
@@ -61,6 +69,7 @@ type PackageStatusFilter = 'active' | 'closed' | 'all';
 
 export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   soldPackages,
+  regularInvoices = [],
   managers,
   owners = [],
   branches,
@@ -150,6 +159,72 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     if (monthName) return monthName;
     return selectedYear;
   }, [selectedMonth, selectedYear]);
+
+  const monthlyRevenueStats = useMemo(() => {
+    const now = new Date();
+    const defaultYear = now.getFullYear();
+    const defaultMonth = now.getMonth() + 1;
+    const isUsingDefaultCurrentMonth =
+      selectedMonth === 'all' && selectedYear === 'all';
+
+    const matchesRevenuePeriod = (isoOrDate: string | undefined): boolean => {
+      const ymd = isoOrDate ? parseDateToYmd(isoOrDate) : null;
+      if (!ymd) return false;
+      const itemYear = Number(ymd.slice(0, 4));
+      const itemMonth = Number(ymd.slice(5, 7));
+
+      if (isUsingDefaultCurrentMonth) {
+        return itemYear === defaultYear && itemMonth === defaultMonth;
+      }
+      if (selectedYear !== 'all' && itemYear !== Number(selectedYear)) {
+        return false;
+      }
+      if (selectedMonth !== 'all' && itemMonth !== Number(selectedMonth)) {
+        return false;
+      }
+      return true;
+    };
+
+    let packageRevenue = 0;
+    let regularRevenue = 0;
+
+    for (const item of branchScopedPackages) {
+      if (matchesRevenuePeriod(item.assignedAt)) {
+        packageRevenue += item.packageValue;
+      }
+    }
+
+    for (const inv of regularInvoices) {
+      if (branchFilter !== 'all') {
+        if (branchFilter === '__unassigned__') {
+          if (inv.branchId) continue;
+        } else if (inv.branchId !== branchFilter) {
+          continue;
+        }
+      }
+      if (matchesRevenuePeriod(inv.date || inv.createdAt)) {
+        regularRevenue += Number.isFinite(inv.serviceValue) ? inv.serviceValue : 0;
+      }
+    }
+
+    const defaultMonthName =
+      MONTH_OPTIONS.find((m) => m.value === defaultMonth)?.label || '';
+    const periodLabel = activePeriodLabel || `${defaultMonthName} ${defaultYear}`;
+
+    return {
+      periodLabel,
+      packageRevenue,
+      regularRevenue,
+      totalRevenue: packageRevenue + regularRevenue,
+    };
+  }, [
+    branchScopedPackages,
+    regularInvoices,
+    branchFilter,
+    selectedMonth,
+    selectedYear,
+    activePeriodLabel,
+  ]);
 
   const stats = useMemo(() => {
     let totalPackagesValue = 0;
@@ -266,7 +341,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     <div className="space-y-6">
       {/* Package Statistics Strip */}
       <section aria-label="Package statistics">
-        <div className="grid grid-cols-1 sm:grid-cols-2 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+        <div className="grid grid-cols-1 lg:grid-cols-3 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           <div className="p-6 flex flex-col justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Total Packages Value · {activeBranchLabel}
@@ -296,6 +371,19 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                 ? `Remaining services value for ${activePeriodLabel}`
                 : 'Remaining services value till date'}{' '}
               · {stats.activePackagesCount} active {stats.activePackagesCount === 1 ? 'package' : 'packages'}
+            </span>
+          </div>
+
+          <div className="p-6 flex flex-col justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">
+              Total Revenue · {monthlyRevenueStats.periodLabel} · {activeBranchLabel}
+            </span>
+            <span className="font-display text-3xl font-semibold text-emerald-700 tabular-nums tracking-tight">
+              {formatCurrency(monthlyRevenueStats.totalRevenue)}
+            </span>
+            <span className="text-xs text-slate-500 tabular-nums">
+              Packages: {formatCurrency(monthlyRevenueStats.packageRevenue)} + Regular:{' '}
+              {formatCurrency(monthlyRevenueStats.regularRevenue)}
             </span>
           </div>
         </div>

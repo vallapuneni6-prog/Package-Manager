@@ -5,6 +5,7 @@ import * as localStore from './localMockStore';
 export type {
   BranchRef,
   OwnerPackageServiceDraft,
+  OwnerUpdateRegularInvoiceInput,
   OwnerUpdateSoldPackageInput,
   StaffAccessResolution,
 } from './firestoreSalonStore';
@@ -103,3 +104,19 @@ export const assignLegacyRecordsToBranchInFirestore = USE_LOCAL_MOCK_DATA
 export const deleteSoldPackageInFirestore = USE_LOCAL_MOCK_DATA
   ? localStore.deleteSoldPackageInFirestore
   : firestoreStore.deleteSoldPackageInFirestore;
+
+export const subscribeRegularInvoices = USE_LOCAL_MOCK_DATA
+  ? localStore.subscribeRegularInvoices
+  : firestoreStore.subscribeRegularInvoices;
+
+export const createRegularInvoiceInFirestore = USE_LOCAL_MOCK_DATA
+  ? localStore.createRegularInvoiceInFirestore
+  : firestoreStore.createRegularInvoiceInFirestore;
+
+export const updateRegularInvoiceInFirestore = USE_LOCAL_MOCK_DATA
+  ? localStore.updateRegularInvoiceInFirestore
+  : firestoreStore.updateRegularInvoiceInFirestore;
+
+export const deleteRegularInvoiceInFirestore = USE_LOCAL_MOCK_DATA
+  ? localStore.deleteRegularInvoiceInFirestore
+  : firestoreStore.deleteRegularInvoiceInFirestore;

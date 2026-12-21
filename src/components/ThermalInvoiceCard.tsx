@@ -109,9 +109,11 @@ export const ThermalInvoiceCard: React.FC<ThermalInvoiceCardProps> = ({
 
       {/* Package & Bill/Date Row */}
       <div className="py-2.5 border-b border-dashed border-slate-600 space-y-1.5 font-semibold text-[11.5px]">
-        <p className="tabular-nums">
-          PACKAGE: {invoice.packageName.toUpperCase()}
-        </p>
+        {invoice.invoiceKind !== 'regular' && (
+          <p className="tabular-nums">
+            PACKAGE: {invoice.packageName.toUpperCase()}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-2 tabular-nums">
           <span>BILL NO: {invoice.receiptNo}</span>
           <span>
@@ -123,66 +125,79 @@ export const ThermalInvoiceCard: React.FC<ThermalInvoiceCardProps> = ({
       {/* Invoice Title */}
       <div className="py-2 border-b border-dashed border-slate-600 text-center">
         <p className="text-[12px] font-bold tracking-wide">
-          BALANCE SERVICE INVOICE
+          {invoice.invoiceKind === 'regular'
+            ? 'SERVICE INVOICE'
+            : 'BALANCE SERVICE INVOICE'}
         </p>
       </div>
 
-      {/* Balance Breakdown */}
-      {invoice.actionType === 'updated' ? (
-        <>
-          <div className="py-2.5 border-b border-slate-900 space-y-1.5 font-semibold text-[12px]">
-            <div className="flex items-center justify-between gap-2">
-              <span>PREVIOUS BALANCE:</span>
-              <span className="tabular-nums">
-                {formatCurrency(invoice.previousBalance)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span>TODAY SERVICES VALUE:</span>
-              <span className="tabular-nums">
-                {formatCurrency(invoice.latestServiceAmount)}
-              </span>
-            </div>
-          </div>
-          <div className="py-2.5 border-b border-slate-900 flex items-center justify-between gap-2 text-[14px] font-bold">
-            <span>BALANCE SERVICES VALUE:</span>
-            <span className="tabular-nums">
-              {formatCurrency(invoice.balanceServicesValue)}
-            </span>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="py-2.5 border-b border-slate-900 font-semibold text-[11.5px]">
-            <div className="flex items-center justify-between gap-2">
-              <span>INITIAL SERVICES VALUE USED:</span>
-              <span className="tabular-nums">
-                {formatCurrency(invoice.servicesValueUsed)}
-              </span>
-            </div>
-          </div>
-          <div className="py-2.5 border-b border-slate-900 flex items-center justify-between gap-2 text-[14px] font-bold">
-            <span>BALANCE SERVICES VALUE:</span>
-            <span className="tabular-nums">
-              {formatCurrency(invoice.balanceServicesValue)}
-            </span>
-          </div>
-        </>
-      )}
-
-      {invoice.balanceServicesValue < 0 && (
-        <div className="py-2 border-b border-slate-900 flex items-center justify-between gap-2 text-[12px] font-bold">
-          <span>EXTRA AMOUNT TO COLLECT:</span>
+      {invoice.invoiceKind === 'regular' ? (
+        <div className="py-3 border-b border-slate-900 flex items-center justify-between gap-2 text-[13px] font-bold">
+          <span>SERVICE VALUE (INCL. GST):</span>
           <span className="tabular-nums">
-            {formatCurrency(Math.abs(invoice.balanceServicesValue))}
+            {formatCurrency(invoice.latestServiceAmount)}
           </span>
         </div>
-      )}
+      ) : (
+        <>
+          {/* Balance Breakdown */}
+          {invoice.actionType === 'updated' ? (
+            <>
+              <div className="py-2.5 border-b border-slate-900 space-y-1.5 font-semibold text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span>PREVIOUS BALANCE:</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(invoice.previousBalance)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>TODAY SERVICES VALUE:</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(invoice.latestServiceAmount)}
+                  </span>
+                </div>
+              </div>
+              <div className="py-2.5 border-b border-slate-900 flex items-center justify-between gap-2 text-[14px] font-bold">
+                <span>BALANCE SERVICES VALUE:</span>
+                <span className="tabular-nums">
+                  {formatCurrency(invoice.balanceServicesValue)}
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="py-2.5 border-b border-slate-900 font-semibold text-[11.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span>INITIAL SERVICES VALUE USED:</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(invoice.servicesValueUsed)}
+                  </span>
+                </div>
+              </div>
+              <div className="py-2.5 border-b border-slate-900 flex items-center justify-between gap-2 text-[14px] font-bold">
+                <span>BALANCE SERVICES VALUE:</span>
+                <span className="tabular-nums">
+                  {formatCurrency(invoice.balanceServicesValue)}
+                </span>
+              </div>
+            </>
+          )}
 
-      {invoice.balanceServicesValue <= 0 && (
-        <div className="py-2 border-b border-slate-900 text-center text-[12px] font-bold tracking-wide">
-          *** PACKAGE CLOSED ***
-        </div>
+          {invoice.balanceServicesValue < 0 && (
+            <div className="py-2 border-b border-slate-900 flex items-center justify-between gap-2 text-[12px] font-bold">
+              <span>EXTRA AMOUNT TO COLLECT:</span>
+              <span className="tabular-nums">
+                {formatCurrency(Math.abs(invoice.balanceServicesValue))}
+              </span>
+            </div>
+          )}
+
+          {invoice.balanceServicesValue <= 0 && (
+            <div className="py-2 border-b border-slate-900 text-center text-[12px] font-bold tracking-wide">
+              *** PACKAGE CLOSED ***
+            </div>
+          )}
+        </>
       )}
 
       {/* Thermal Receipt Footer */}

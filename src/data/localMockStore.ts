@@ -3,6 +3,7 @@ import {
   ManagerAccount,
   OwnerAccount,
   PackageTemplate,
+  RegularInvoice,
   SalonBranch,
   SoldPackage,
   SoldServiceItem,
@@ -22,6 +23,7 @@ import {
 } from './salonStore';
 import {
   BranchRef,
+  OwnerUpdateRegularInvoiceInput,
   OwnerUpdateSoldPackageInput,
   StaffAccessResolution,
 } from './firestoreSalonStore';
@@ -54,6 +56,7 @@ interface LocalDemoState {
   managers: ManagerAccount[];
   owners: OwnerAccount[];
   soldPackages: SoldPackage[];
+  regularInvoices: RegularInvoice[];
   managerPasswords: Record<string, string>;
   ownerPasswords: Record<string, string>;
 }
@@ -113,6 +116,7 @@ function buildSeedState(): LocalDemoState {
     managers: [],
     owners,
     soldPackages: [],
+    regularInvoices: [],
     managerPasswords: {},
     ownerPasswords: {
       [SUPER_OWNER_USERNAME]: 'demo123',
@@ -147,6 +151,7 @@ function hydrateAccountUsernames(raw: LocalDemoState): LocalDemoState {
 
   return {
     ...raw,
+    regularInvoices: Array.isArray(raw.regularInvoices) ? raw.regularInvoices : [],
     owners,
     managers,
     ownerPasswords: nextOwnerPasswords,
@@ -717,6 +722,7 @@ export async function quickAssignPackageInFirestore(
     date: string;
     actorName?: string;
     branch?: BranchRef;
+    existingRegularInvoices?: RegularInvoice[];
   }
 ): Promise<{ receiptNo: string; soldId: string }> {
   const state = readState();
@@ -733,7 +739,10 @@ export async function quickAssignPackageInFirestore(
   const branchSold = (existingSoldPackages.length ? existingSoldPackages : state.soldPackages).filter(
     (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branchId
   );
-  const receiptNo = getNextReceiptNo(branchSold, branchCode);
+  const branchRegular = (
+    payload.existingRegularInvoices?.length ? payload.existingRegularInvoices : state.regularInvoices
+  ).filter((ri) => (ri.branchId || DEFAULT_BRANCH_ID) === branchId);
+  const receiptNo = getNextReceiptNo([...branchSold, ...branchRegular], branchCode);
   const nowIso = new Date().toISOString();
   const assignedAt = payload.date
     ? new Date(`${payload.date}T12:00:00`).toISOString()
@@ -1242,3 +1251,172 @@ export async function deleteSoldPackageInFirestore(
   });
   notifyData();
 }
+
+export function subscribeRegularInvoices(
+  onData: (items: RegularInvoice[]) => void,
+  _onError?: (err: Error) => void,
+  branchId?: string
+): () => void {
+  const emit = () => {
+    const raw = readState().regularInvoices || [];
+    const filtered = branchId
+      ? raw.filter((ri) => ri.branchId === branchId)
+      : raw;
+    const sorted = [...filtered].sort((a, b) => {
+      const dateCmp = (b.date || '').localeCompare(a.date || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0);
+    });
+    onData(sorted);
+  };
+  listeners.add(emit);
+  emit();
+  return () => {
+    listeners.delete(emit);
+  };
+}
+
+export async function createRegularInvoiceInFirestore(
+  existingSoldPackages: SoldPackage[],
+  existingRegularInvoices: RegularInvoice[],
+  payload: {
+    customerMobileNo: string;
+    customerName: string;
+    serviceValue: number;
+    date: string;
+    actorName?: string;
+    branch?: BranchRef;
+  }
+): Promise<RegularInvoice> {
+  const state = readState();
+  const uid = getCurrentUid();
+  const actorName = getCurrentActorName(payload.actorName);
+  const branchId = payload.branch?.id || DEFAULT_BRANCH_ID;
+  const branchName = payload.branch?.name || DEFAULT_BRANCH_NAME;
+  const branchCode = payload.branch?.code || 'SLN';
+  const normalizedMobile = normalizeMobile(payload.customerMobileNo);
+  const cleanName = payload.customerName.trim() || 'Customer';
+  const customerId = makeBranchCustomerId(branchId, normalizedMobile);
+  const invoiceId = makeId('reg');
+  const branchSold = (existingSoldPackages.length ? existingSoldPackages : state.soldPackages).filter(
+    (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branchId
+  );
+  const branchRegular = (
+    existingRegularInvoices.length ? existingRegularInvoices : state.regularInvoices
+  ).filter((ri) => (ri.branchId || DEFAULT_BRANCH_ID) === branchId);
+  const receiptNo = getNextReceiptNo([...branchSold, ...branchRegular], branchCode);
+  const nowIso = new Date().toISOString();
+
+  const nextCustomers = [...state.customers];
+  const custIdx = nextCustomers.findIndex((c) => c.id === customerId);
+  if (custIdx === -1) {
+    nextCustomers.push({
+      id: customerId,
+      mobileNo: normalizedMobile,
+      name: cleanName,
+      branchId,
+      branchName,
+      createdAt: nowIso,
+      createdBy: uid,
+    });
+  } else if (cleanName && cleanName !== nextCustomers[custIdx].name) {
+    nextCustomers[custIdx] = { ...nextCustomers[custIdx], name: cleanName };
+  }
+
+  const created: RegularInvoice = {
+    id: invoiceId,
+    receiptNo,
+    branchId,
+    branchName,
+    customerId,
+    customerMobileNo: normalizedMobile,
+    customerName: cleanName,
+    serviceValue: payload.serviceValue,
+    date: payload.date,
+    createdAt: nowIso,
+    createdBy: uid,
+    createdByName: actorName,
+    updatedBy: uid,
+    updatedByName: actorName,
+    updatedAt: nowIso,
+  };
+
+  persistState({
+    ...state,
+    customers: nextCustomers,
+    regularInvoices: [created, ...(state.regularInvoices || [])],
+  });
+  notifyData();
+  return created;
+}
+
+export async function updateRegularInvoiceInFirestore(
+  invoiceId: string,
+  input: OwnerUpdateRegularInvoiceInput,
+  actorNameInput?: string
+): Promise<void> {
+  assertCrudOwner();
+  const state = readState();
+  const uid = getCurrentUid();
+  const actorName = getCurrentActorName(actorNameInput);
+  const nowIso = new Date().toISOString();
+  const existing = (state.regularInvoices || []).find((ri) => ri.id === invoiceId);
+  if (!existing) {
+    throw new Error('Regular invoice record no longer exists.');
+  }
+  const branchId = input.branchId || existing.branchId || DEFAULT_BRANCH_ID;
+  const branchName = input.branchName || existing.branchName || DEFAULT_BRANCH_NAME;
+  const cleanMobile = normalizeMobile(input.customerMobileNo);
+  const cleanName = input.customerName.trim() || 'Customer';
+  const customerId = makeBranchCustomerId(branchId, cleanMobile);
+
+  const nextCustomers = [...state.customers];
+  if (!nextCustomers.some((c) => c.id === customerId)) {
+    nextCustomers.push({
+      id: customerId,
+      mobileNo: cleanMobile,
+      name: cleanName,
+      branchId,
+      branchName,
+      createdAt: nowIso,
+      createdBy: uid,
+    });
+  }
+
+  persistState({
+    ...state,
+    customers: nextCustomers,
+    regularInvoices: (state.regularInvoices || []).map((ri) =>
+      ri.id === invoiceId
+        ? {
+            ...ri,
+            receiptNo: input.receiptNo.trim() || ri.receiptNo,
+            branchId,
+            branchName,
+            customerId,
+            customerMobileNo: cleanMobile,
+            customerName: cleanName,
+            serviceValue: input.serviceValue,
+            date: input.date || ri.date,
+            updatedBy: uid,
+            updatedByName: actorName,
+            updatedAt: nowIso,
+          }
+        : ri
+    ),
+  });
+  notifyData();
+}
+
+export async function deleteRegularInvoiceInFirestore(
+  invoiceId: string
+): Promise<void> {
+  assertCrudOwner();
+  const state = readState();
+  persistState({
+    ...state,
+    regularInvoices: (state.regularInvoices || []).filter((ri) => ri.id !== invoiceId),
+  });
+  notifyData();
+}
+

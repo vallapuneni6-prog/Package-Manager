@@ -38,6 +38,7 @@ import {
   ManagerAccount,
   OwnerAccount,
   PackageTemplate,
+  RegularInvoice,
   SalonBranch,
   SoldPackage,
   SoldServiceItem,
@@ -762,6 +763,7 @@ export async function quickAssignPackageInFirestore(
     date: string;
     actorName?: string;
     branch?: BranchRef;
+    existingRegularInvoices?: RegularInvoice[];
   }
 ): Promise<{ receiptNo: string; soldId: string }> {
   const uid = auth.currentUser?.uid;
@@ -782,7 +784,10 @@ export async function quickAssignPackageInFirestore(
   const branchSold = existingSoldPackages.filter(
     (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branchId
   );
-  const receiptNo = getNextReceiptNo(branchSold, branchCode);
+  const branchRegular = (payload.existingRegularInvoices || []).filter(
+    (ri) => (ri.branchId || DEFAULT_BRANCH_ID) === branchId
+  );
+  const receiptNo = getNextReceiptNo([...branchSold, ...branchRegular], branchCode);
   const nowIso = new Date().toISOString();
   const assignedAt = payload.date
     ? new Date(`${payload.date}T12:00:00`).toISOString()
@@ -1748,3 +1753,281 @@ export async function deleteSoldPackageInFirestore(
     handleFirestoreError(error, OperationType.DELETE, soldPath);
   }
 }
+
+export interface OwnerUpdateRegularInvoiceInput {
+  receiptNo: string;
+  customerName: string;
+  customerMobileNo: string;
+  serviceValue: number;
+  date: string;
+  branchId?: string;
+  branchName?: string;
+}
+
+export function subscribeRegularInvoices(
+  onData: (items: RegularInvoice[]) => void,
+  onError?: (err: Error) => void,
+  branchId?: string
+): () => void {
+  const path = 'regularInvoices';
+  const q = branchId
+    ? query(
+        collection(db, path),
+        where('branchId', '==', branchId),
+        limit(SUBSCRIPTION_LIMIT)
+      )
+    : query(
+        collection(db, path),
+        orderBy('createdAt', 'desc'),
+        limit(SUBSCRIPTION_LIMIT)
+      );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows: RegularInvoice[] = snapshot.docs.map((d) => {
+        const data = d.data() as RegularInvoice;
+        return {
+          ...data,
+          id: d.id,
+          serviceValue: Number(data.serviceValue ?? 0),
+        };
+      });
+      rows.sort((a, b) => {
+        const dateCmp = (b.date || '').localeCompare(a.date || '');
+        if (dateCmp !== 0) return dateCmp;
+        const timeA = new Date(a.createdAt).getTime() || 0;
+        const timeB = new Date(b.createdAt).getTime() || 0;
+        return timeB - timeA;
+      });
+      onData(rows);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
+    }
+  );
+}
+
+export async function createRegularInvoiceInFirestore(
+  existingSoldPackages: SoldPackage[],
+  existingRegularInvoices: RegularInvoice[],
+  payload: {
+    customerMobileNo: string;
+    customerName: string;
+    serviceValue: number;
+    date: string;
+    actorName?: string;
+    branch?: BranchRef;
+  }
+): Promise<RegularInvoice> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const branchId = (payload.branch?.id?.trim() || DEFAULT_BRANCH_ID).slice(0, 120);
+  const branchName = (payload.branch?.name?.trim() || DEFAULT_BRANCH_NAME).slice(0, 120);
+  const branchCode = payload.branch?.code?.trim() || 'SLN';
+
+  const actorName = resolveActorName(payload.actorName);
+  const normalizedMobile = normalizeMobile(payload.customerMobileNo);
+  if (normalizedMobile.length !== 10) {
+    throw new Error('Enter a valid 10-digit mobile number.');
+  }
+  const cleanName = payload.customerName.trim().slice(0, 120);
+  if (!cleanName) {
+    throw new Error('Enter the customer name.');
+  }
+  if (!Number.isFinite(payload.serviceValue) || payload.serviceValue <= 0) {
+    throw new Error('Service value must be greater than ₹0.');
+  }
+
+  const customerId = makeBranchCustomerId(branchId, normalizedMobile);
+  const invoiceId = makeId('reg');
+  const branchSold = existingSoldPackages.filter(
+    (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branchId
+  );
+  const branchRegular = existingRegularInvoices.filter(
+    (ri) => (ri.branchId || DEFAULT_BRANCH_ID) === branchId
+  );
+  const receiptNo = getNextReceiptNo([...branchSold, ...branchRegular], branchCode);
+  const nowIso = new Date().toISOString();
+  const cleanDate = (payload.date || '').trim().slice(0, 20);
+
+  const custRef = doc(db, 'customers', customerId);
+  const invRef = doc(db, 'regularInvoices', invoiceId);
+
+  let custSnapExists = false;
+  let existingCustName = '';
+  try {
+    const custSnap = await getDoc(custRef);
+    custSnapExists = custSnap.exists();
+    if (custSnapExists) {
+      existingCustName = String(custSnap.data()?.name ?? '');
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `customers/${customerId}`);
+  }
+
+  const batch = writeBatch(db);
+  if (!custSnapExists) {
+    batch.set(custRef, {
+      id: customerId,
+      mobileNo: normalizedMobile,
+      name: cleanName,
+      branchId,
+      branchName,
+      createdAt: nowIso,
+      createdBy: uid,
+    });
+  } else if (cleanName && cleanName !== existingCustName) {
+    batch.update(custRef, { name: cleanName });
+  }
+
+  const docData: RegularInvoice = {
+    id: invoiceId,
+    receiptNo,
+    branchId,
+    branchName,
+    customerId,
+    customerMobileNo: normalizedMobile,
+    customerName: cleanName || existingCustName || 'Customer',
+    serviceValue: payload.serviceValue,
+    date: cleanDate,
+    createdAt: nowIso,
+    createdBy: uid,
+    createdByName: actorName,
+    updatedBy: uid,
+    updatedByName: actorName,
+    updatedAt: nowIso,
+  };
+
+  batch.set(invRef, docData);
+
+  try {
+    await batch.commit();
+    return docData;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `regularInvoices/${invoiceId}`);
+  }
+}
+
+export async function updateRegularInvoiceInFirestore(
+  invoiceId: string,
+  input: OwnerUpdateRegularInvoiceInput,
+  actorNameInput?: string
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+
+  const actorName = resolveActorName(actorNameInput);
+  const invPath = `regularInvoices/${invoiceId}`;
+  const invRef = doc(db, 'regularInvoices', invoiceId);
+  const cleanMobile = normalizeMobile(input.customerMobileNo);
+  if (cleanMobile.length !== 10) {
+    throw new Error('Enter a valid 10-digit mobile number.');
+  }
+  const cleanName = (input.customerName.trim() || 'Customer').slice(0, 120);
+  if (!Number.isFinite(input.serviceValue) || input.serviceValue <= 0) {
+    throw new Error('Service value must be greater than ₹0.');
+  }
+
+  let existingData: RegularInvoice;
+  try {
+    const invSnap = await getDoc(invRef);
+    if (!invSnap.exists()) {
+      throw new Error('Regular invoice record no longer exists.');
+    }
+    existingData = invSnap.data() as RegularInvoice;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, invPath);
+  }
+
+  const targetBranchId = (
+    input.branchId?.trim() ||
+    existingData.branchId?.trim() ||
+    DEFAULT_BRANCH_ID
+  ).slice(0, 120);
+  const targetBranchName = (
+    input.branchName?.trim() ||
+    existingData.branchName?.trim() ||
+    DEFAULT_BRANCH_NAME
+  ).slice(0, 120);
+  const customerId = makeBranchCustomerId(targetBranchId, cleanMobile);
+  const custRef = doc(db, 'customers', customerId);
+
+  let custSnapExists = false;
+  let existingCustName = '';
+  try {
+    const custSnap = await getDoc(custRef);
+    custSnapExists = custSnap.exists();
+    if (custSnapExists) {
+      existingCustName = String(custSnap.data()?.name ?? '');
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `customers/${customerId}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanReceipt = (input.receiptNo.trim() || existingData.receiptNo).slice(0, 40);
+  const batch = writeBatch(db);
+
+  if (!custSnapExists) {
+    batch.set(custRef, {
+      id: customerId,
+      mobileNo: cleanMobile,
+      name: cleanName,
+      branchId: targetBranchId,
+      branchName: targetBranchName,
+      createdAt: nowIso,
+      createdBy: uid,
+    });
+  } else if (cleanName && cleanName !== existingCustName) {
+    batch.update(custRef, { name: cleanName });
+  }
+
+  batch.update(invRef, {
+    receiptNo: cleanReceipt,
+    branchId: targetBranchId,
+    branchName: targetBranchName,
+    customerId,
+    customerMobileNo: cleanMobile,
+    customerName: cleanName,
+    serviceValue: input.serviceValue,
+    date: (input.date || existingData.date).slice(0, 20),
+    updatedBy: uid,
+    updatedByName: actorName,
+    updatedAt: nowIso,
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, invPath);
+  }
+}
+
+export async function deleteRegularInvoiceInFirestore(
+  invoiceId: string
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+  const invPath = `regularInvoices/${invoiceId}`;
+  try {
+    await deleteDoc(doc(db, 'regularInvoices', invoiceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, invPath);
+  }
+}
+

@@ -7,6 +7,7 @@ import {
   Menu,
   MessageCircle,
   Package,
+  ReceiptText,
   Scissors,
   Search,
   UserPlus,
@@ -24,6 +25,7 @@ import {
 } from '../data/salonStore';
 import {
   ManagerSession,
+  RegularInvoice,
   SalonBranch,
   SalonDatabaseState,
   SoldPackage,
@@ -34,9 +36,12 @@ import {
   copyInvoiceImageOnly,
   renderThermalInvoiceBlob,
   shareInvoiceImageOnWhatsApp,
+  ThermalInvoiceData,
 } from '../utils/thermalInvoicePdf';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
 import { ManagerAssignModal } from './ManagerAssignModal';
+import { ManagerRegularBillModal } from './ManagerRegularBillModal';
+import { SavedInvoiceModal } from './SavedInvoiceModal';
 import { ServiceHistoryModal } from './ServiceHistoryModal';
 import { ThermalInvoiceCard } from './ThermalInvoiceCard';
 
@@ -57,6 +62,12 @@ interface ManagerPortalProps {
     servicesValue: number;
     date: string;
   }) => Promise<{ receiptNo: string; soldId: string }>;
+  onCreateRegularInvoice: (payload: {
+    customerMobileNo: string;
+    customerName: string;
+    serviceValue: number;
+    date: string;
+  }) => Promise<RegularInvoice>;
 }
 
 interface InvoiceSnapshot {
@@ -77,6 +88,7 @@ interface InvoiceSnapshot {
   branchPhone?: string;
   branchGstin?: string;
   branchLogoDataUrl?: string;
+  invoiceKind?: 'package' | 'regular';
 }
 
 export const ManagerPortal: React.FC<ManagerPortalProps> = ({
@@ -85,6 +97,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   onLogout,
   onUpdatePackageService,
   onQuickAssignPackage,
+  onCreateRegularInvoice,
 }) => {
   const [searchInput, setSearchInput] = useState('');
   const [searchedMobile, setSearchedMobile] = useState<string | null>(null);
@@ -119,10 +132,16 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     };
   }, [invoiceSnapshot]);
 
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'packages'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'packages' | 'regular-bills'>(
+    'dashboard'
+  );
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+  const [isRegularBillModalOpen, setIsRegularBillModalOpen] = useState(false);
+  const [viewingRegularInvoice, setViewingRegularInvoice] = useState<
+    (ThermalInvoiceData & { savedAt?: string; recordedBy?: string }) | null
+  >(null);
   const [historyPackage, setHistoryPackage] = useState<SoldPackage | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [todayYmd, setTodayYmd] = useState<string>(() => getTodayDateInputValue());
@@ -220,13 +239,26 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       }
     }
 
+    let regularBillsToday = 0;
+    let regularBillsCount = 0;
+    for (const inv of db.regularInvoices) {
+      const invDate = parseDateToYmd(inv.date || inv.createdAt);
+      if (invDate === todayYmd) {
+        regularBillsToday += Number(inv.serviceValue) || 0;
+        regularBillsCount += 1;
+      }
+    }
+
     return {
       totalPackageValueToday,
       newPackagesCount,
       totalServiceValueToday,
       serviceEntriesCount,
+      regularBillsToday,
+      regularBillsCount,
+      totalSaleToday: totalPackageValueToday + regularBillsToday,
     };
-  }, [db.soldPackages, todayYmd, hydratedServices]);
+  }, [db.soldPackages, db.regularInvoices, todayYmd, hydratedServices]);
 
   useEffect(() => {
     if (!statusBanner) return;
@@ -409,6 +441,40 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     );
   };
 
+  const handleRegularBillSubmit = async (payload: {
+    customerMobileNo: string;
+    customerName: string;
+    serviceValue: number;
+    date: string;
+  }) => {
+    const created = await onCreateRegularInvoice(payload);
+    setSearchInput(created.customerMobileNo);
+    setSearchedMobile(created.customerMobileNo);
+    setInvoiceSnapshot({
+      soldPackageId: created.id,
+      customerName: created.customerName,
+      customerMobileNo: created.customerMobileNo,
+      receiptNo: created.receiptNo,
+      packageName: 'Regular Service',
+      previousBalance: 0,
+      servicesValueUsed: created.serviceValue,
+      balanceServicesValue: 0,
+      latestServiceAmount: created.serviceValue,
+      date: created.date,
+      actionType: 'updated',
+      branchId: session.branchId,
+      branchName: session.branch,
+      branchAddress: session.branchAddress,
+      branchPhone: session.branchPhone,
+      branchGstin: session.branchGstin,
+      branchLogoDataUrl: session.branchLogoDataUrl,
+      invoiceKind: 'regular',
+    });
+    setStatusBanner(
+      `Regular bill ${created.receiptNo} saved for ${created.customerName} (${formatCurrency(created.serviceValue)}).`
+    );
+  };
+
   const handleShareWhatsApp = () => {
     if (!invoiceSnapshot) return;
     setShareNote('Copying invoice image & opening WhatsApp chat…');
@@ -514,13 +580,36 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     [currentMonthPackages]
   );
 
+  const currentMonthRegularBills = useMemo(() => {
+    return db.regularInvoices
+      .filter((inv) => {
+        const ymd = parseDateToYmd(inv.date || inv.createdAt);
+        return Boolean(ymd && ymd.startsWith(currentMonthPrefix));
+      })
+      .sort((a, b) => {
+        const cmp = (b.date || '').localeCompare(a.date || '');
+        if (cmp !== 0) return cmp;
+        return (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0);
+      });
+  }, [db.regularInvoices, currentMonthPrefix]);
+
+  const currentMonthRegularTotal = useMemo(
+    () =>
+      currentMonthRegularBills.reduce(
+        (acc, inv) => acc + (Number(inv.serviceValue) || 0),
+        0
+      ),
+    [currentMonthRegularBills]
+  );
+
   const navItems: {
-    id: 'dashboard' | 'packages';
+    id: 'dashboard' | 'packages' | 'regular-bills';
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'packages', label: 'Packages', icon: Package },
+    { id: 'regular-bills', label: 'Regular Bills', icon: ReceiptText },
   ];
 
   const sidebarContent = (
@@ -633,7 +722,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 /
               </span>
               <h1 className="font-display font-semibold text-slate-900 truncate">
-                {activeTab === 'dashboard' ? 'Dashboard' : 'Packages'}
+                {activeTab === 'dashboard'
+                  ? 'Dashboard'
+                  : activeTab === 'packages'
+                  ? 'Packages'
+                  : 'Regular Bills'}
               </h1>
             </div>
           </div>
@@ -757,9 +850,114 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               )}
             </section>
           </main>
+        ) : activeTab === 'regular-bills' ? (
+          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 print:hidden">
+            <section
+              aria-label="Current month regular bills reference table"
+              className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Regular Bills · {currentMonthLabel}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    Separate from packages · {currentMonthRegularBills.length}{' '}
+                    {currentMonthRegularBills.length === 1 ? 'bill' : 'bills'} ·{' '}
+                    {formatCurrency(currentMonthRegularTotal)} total
+                  </p>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                  Read-only reference
+                </span>
+              </div>
+
+              {currentMonthRegularBills.length === 0 ? (
+                <div className="py-16 px-6 text-center">
+                  <p className="text-sm font-medium text-slate-900">
+                    No regular bills for {currentMonthLabel} yet
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Regular service bills created this month will appear here for reference.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
+                        <th className="py-3 px-5 whitespace-nowrap">Date</th>
+                        <th className="py-3 px-5 whitespace-nowrap">Bill No</th>
+                        <th className="py-3 px-5 whitespace-nowrap">Customer</th>
+                        <th className="py-3 px-5 text-right whitespace-nowrap">
+                          Service Value (incl. GST)
+                        </th>
+                        <th className="py-3 px-5 text-right whitespace-nowrap">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      {currentMonthRegularBills.map((inv) => (
+                        <tr key={inv.id} className="hover:bg-slate-50/90 transition-colors">
+                          <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
+                            {formatDateShort(`${inv.date}T12:00:00`)}
+                          </td>
+                          <td className="py-3.5 px-5 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                            {inv.receiptNo}
+                          </td>
+                          <td className="py-3.5 px-5 whitespace-nowrap">
+                            <span className="font-medium text-slate-900 block">
+                              {inv.customerName}
+                            </span>
+                            <span className="text-xs font-mono tabular-nums text-slate-500">
+                              {inv.customerMobileNo}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                            {formatCurrency(inv.serviceValue)}
+                          </td>
+                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewingRegularInvoice({
+                                  invoiceKind: 'regular',
+                                  customerName: inv.customerName,
+                                  customerMobileNo: inv.customerMobileNo,
+                                  receiptNo: inv.receiptNo,
+                                  packageName: 'Regular Service',
+                                  previousBalance: 0,
+                                  servicesValueUsed: inv.serviceValue,
+                                  balanceServicesValue: 0,
+                                  latestServiceAmount: inv.serviceValue,
+                                  date: parseDateToYmd(inv.date || inv.createdAt) || inv.date,
+                                  actionType: 'updated',
+                                  branchId: session.branchId,
+                                  branchName: session.branch,
+                                  branchAddress: session.branchAddress,
+                                  branchPhone: session.branchPhone,
+                                  branchGstin: session.branchGstin,
+                                  branchLogoDataUrl: session.branchLogoDataUrl,
+                                  savedAt: inv.createdAt,
+                                  recordedBy: inv.createdByName,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <ReceiptText className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                              Invoice
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </main>
         ) : (
           /* Main Focused Desk Workspace */
-          <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-8 lg:py-10 print:py-0 print:px-0">
+          <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 lg:py-10 print:py-0 print:px-0">
             {statusBanner && (
           <div
             role="status"
@@ -780,32 +978,57 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </div>
         )}
 
-        {/* Today's Totals Strip */}
+        {/* Today's Totals Strip (4 KPI Cards) */}
         <section aria-label="Today's totals" className="mb-6 print:hidden">
-          <div className="grid grid-cols-1 sm:grid-cols-2 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-            <div className="p-6 flex flex-col justify-between gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="p-5 flex flex-col justify-between gap-1.5">
               <span className="text-xs font-medium text-slate-500">
                 Total Package Value Today
               </span>
-              <span className="font-display text-3xl font-semibold text-slate-900 tabular-nums tracking-tight">
+              <span className="font-display text-2xl font-semibold text-slate-900 tabular-nums tracking-tight">
                 {formatCurrency(todayStats.totalPackageValueToday)}
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                Amount received for new packages today · {todayStats.newPackagesCount}{' '}
-                {todayStats.newPackagesCount === 1 ? 'package' : 'packages'}
+                {todayStats.newPackagesCount}{' '}
+                {todayStats.newPackagesCount === 1 ? 'package' : 'packages'} sold
               </span>
             </div>
 
-            <div className="p-6 flex flex-col justify-between gap-2">
+            <div className="p-5 flex flex-col justify-between gap-1.5">
               <span className="text-xs font-medium text-slate-500">
                 Total Service Value Today
               </span>
-              <span className="font-display text-3xl font-semibold text-naturals-700 tabular-nums tracking-tight">
+              <span className="font-display text-2xl font-semibold text-naturals-700 tabular-nums tracking-tight">
                 {formatCurrency(todayStats.totalServiceValueToday)}
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                Redeemed by existing &amp; new customers today · {todayStats.serviceEntriesCount}{' '}
+                Package deductions · {todayStats.serviceEntriesCount}{' '}
                 {todayStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
+              </span>
+            </div>
+
+            <div className="p-5 flex flex-col justify-between gap-1.5">
+              <span className="text-xs font-medium text-slate-500">
+                Regular Bills Today
+              </span>
+              <span className="font-display text-2xl font-semibold text-slate-900 tabular-nums tracking-tight">
+                {formatCurrency(todayStats.regularBillsToday)}
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                {todayStats.regularBillsCount}{' '}
+                {todayStats.regularBillsCount === 1 ? 'bill' : 'bills'} issued
+              </span>
+            </div>
+
+            <div className="p-5 flex flex-col justify-between gap-1.5 bg-naturals-50/60">
+              <span className="text-xs font-semibold text-naturals-800">
+                Total Sale Today
+              </span>
+              <span className="font-display text-2xl font-semibold text-naturals-900 tabular-nums tracking-tight">
+                {formatCurrency(todayStats.totalSaleToday)}
+              </span>
+              <span className="text-xs text-naturals-700">
+                Packages + Regular bills
               </span>
             </div>
           </div>
@@ -939,14 +1162,24 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                     All Packages ({matchingPackages.length}) — {activeMatchesCount} Active, {closedMatchesCount} Closed
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAssignModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Assign new package
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsRegularBillModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ReceiptText className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                    Regular Bill
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAssignModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    Assign new package
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -1205,9 +1438,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               No package linked to this mobile number
             </h2>
             <p className="text-sm text-slate-600 mt-1.5 max-w-md mx-auto">
-              This customer does not have any package in the database. Assign a new package to get started.
+              This customer does not have any package linked yet. Assign a new package or create a regular service bill.
             </p>
-            <div className="mt-6">
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => setIsAssignModalOpen(true)}
@@ -1215,6 +1448,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               >
                 <UserPlus className="w-4 h-4" aria-hidden="true" />
                 Assign new package
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsRegularBillModalOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ReceiptText className="w-4 h-4 text-slate-600" aria-hidden="true" />
+                Regular Bill
               </button>
             </div>
           </section>
@@ -1229,6 +1470,19 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         customers={db.customers}
         onClose={() => setIsAssignModalOpen(false)}
         onAssignPackage={handleQuickAssignSubmit}
+      />
+
+      <ManagerRegularBillModal
+        isOpen={isRegularBillModalOpen}
+        initialMobileNo={searchedMobile ?? searchInput}
+        customers={db.customers}
+        onClose={() => setIsRegularBillModalOpen(false)}
+        onCreateRegularBill={handleRegularBillSubmit}
+      />
+
+      <SavedInvoiceModal
+        invoice={viewingRegularInvoice}
+        onClose={() => setViewingRegularInvoice(null)}
       />
 
       <ServiceHistoryModal

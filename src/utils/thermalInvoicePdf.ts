@@ -17,6 +17,7 @@ export interface ThermalInvoiceData {
   branchPhone?: string;
   branchGstin?: string;
   branchLogoDataUrl?: string;
+  invoiceKind?: 'package' | 'regular';
 }
 
 export const SALON_LOGO_URL =
@@ -444,34 +445,43 @@ export async function renderThermalInvoiceBlob(
 
   const headerBlockHeight = logoSectionHeight + detailsHeight;
 
-  const hasExtraToCollect = data.balanceServicesValue < 0;
-  const isPackageClosed = data.balanceServicesValue <= 0;
+  const isRegularInvoice = data.invoiceKind === 'regular';
+  const hasExtraToCollect = !isRegularInvoice && data.balanceServicesValue < 0;
+  const isPackageClosed = !isRegularInvoice && data.balanceServicesValue <= 0;
 
   let y = 16;
   y += headerBlockHeight;
   y += 12;
   y += 22 + 22 + 6;
   y += 12;
-  y += 22 + 12;
-  y += 22 + 6;
-  y += 12;
-  y += 22;
-  y += 12;
-  if (data.actionType === 'updated') {
-    y += 22 + 22 + 8;
+  if (isRegularInvoice) {
+    y += 22 + 6; // BILL NO & DATE
+    y += 10 + 20 + 12; // dashed + SERVICE INVOICE + dashed
+    y += 26 + 8; // SERVICE VALUE (INCL. GST)
+    y += 14;
+    y += 20 + 20 + 14; // Footer
   } else {
-    y += 22 + 8;
-  }
-  y += 12;
-  y += 26 + 8;
-  y += 14;
-  if (hasExtraToCollect) {
     y += 22 + 12;
+    y += 22 + 6;
+    y += 12;
+    y += 22;
+    y += 12;
+    if (data.actionType === 'updated') {
+      y += 22 + 22 + 8;
+    } else {
+      y += 22 + 8;
+    }
+    y += 12;
+    y += 26 + 8;
+    y += 14;
+    if (hasExtraToCollect) {
+      y += 22 + 12;
+    }
+    if (isPackageClosed) {
+      y += 22 + 12;
+    }
+    y += 20 + 20 + 14;
   }
-  if (isPackageClosed) {
-    y += 22 + 12;
-  }
-  y += 20 + 20 + 14;
 
   const logicalHeight = y;
   const scale = 3;
@@ -556,11 +566,13 @@ export async function renderThermalInvoiceBlob(
   curY += 12;
 
   // 3. Package & Receipt/Date Row
-  ctx.font = `600 11.5px ${THERMAL_FONT}`;
-  ctx.fillText(`PACKAGE: ${data.packageName.toUpperCase()}`, padX, curY);
-  curY += 24;
-
   const formattedDate = formatDateShort(`${data.date}T12:00:00`).toUpperCase();
+  if (!isRegularInvoice) {
+    ctx.font = `600 11.5px ${THERMAL_FONT}`;
+    ctx.fillText(`PACKAGE: ${data.packageName.toUpperCase()}`, padX, curY);
+    curY += 24;
+  }
+
   ctx.font = `600 11.5px ${THERMAL_FONT}`;
   ctx.textAlign = 'left';
   ctx.fillText(`BILL NO: ${data.receiptNo}`, padX, curY);
@@ -574,91 +586,111 @@ export async function renderThermalInvoiceBlob(
   // 4. Section Title
   ctx.textAlign = 'center';
   ctx.font = `700 12px ${THERMAL_FONT}`;
-  ctx.fillText('BALANCE SERVICE INVOICE', logicalWidth / 2, curY);
+  ctx.fillText(
+    isRegularInvoice ? 'SERVICE INVOICE' : 'BALANCE SERVICE INVOICE',
+    logicalWidth / 2,
+    curY
+  );
   curY += 20;
 
   drawDashedLine(ctx, padX, rightX, curY);
   curY += 12;
 
-  // 5. Breakdown Rows
-  if (data.actionType === 'updated') {
+  if (isRegularInvoice) {
     drawKeyValueRow(
       ctx,
       padX,
       rightX,
       curY,
-      'PREVIOUS BALANCE:',
-      formatCurrency(data.previousBalance),
-      { fontSize: 12, weight: 600 }
-    );
-    curY += 22;
-    drawKeyValueRow(
-      ctx,
-      padX,
-      rightX,
-      curY,
-      'TODAY SERVICES VALUE:',
+      'SERVICE VALUE (INCL. GST):',
       formatCurrency(data.latestServiceAmount),
-      { fontSize: 12, weight: 600 }
+      { fontSize: 13, weight: 700 }
     );
-    curY += 30;
+    curY += 34;
+
+    drawSolidLine(ctx, padX, rightX, curY);
+    curY += 14;
   } else {
+    // 5. Breakdown Rows
+    if (data.actionType === 'updated') {
+      drawKeyValueRow(
+        ctx,
+        padX,
+        rightX,
+        curY,
+        'PREVIOUS BALANCE:',
+        formatCurrency(data.previousBalance),
+        { fontSize: 12, weight: 600 }
+      );
+      curY += 22;
+      drawKeyValueRow(
+        ctx,
+        padX,
+        rightX,
+        curY,
+        'TODAY SERVICES VALUE:',
+        formatCurrency(data.latestServiceAmount),
+        { fontSize: 12, weight: 600 }
+      );
+      curY += 30;
+    } else {
+      drawKeyValueRow(
+        ctx,
+        padX,
+        rightX,
+        curY,
+        'INITIAL SERVICES VALUE USED:',
+        formatCurrency(data.servicesValueUsed),
+        { fontSize: 11.5, weight: 600 }
+      );
+      curY += 30;
+    }
+
+    drawSolidLine(ctx, padX, rightX, curY);
+    curY += 12;
+
+    // 6. Balance Services Value Row
     drawKeyValueRow(
       ctx,
       padX,
       rightX,
       curY,
-      'INITIAL SERVICES VALUE USED:',
-      formatCurrency(data.servicesValueUsed),
-      { fontSize: 11.5, weight: 600 }
+      'BALANCE SERVICES VALUE:',
+      formatCurrency(data.balanceServicesValue),
+      { fontSize: 14, weight: 700 }
     );
-    curY += 30;
-  }
+    curY += 34;
 
-  drawSolidLine(ctx, padX, rightX, curY);
-  curY += 12;
-
-  // 6. Balance Services Value Row
-  drawKeyValueRow(
-    ctx,
-    padX,
-    rightX,
-    curY,
-    'BALANCE SERVICES VALUE:',
-    formatCurrency(data.balanceServicesValue),
-    { fontSize: 14, weight: 700 }
-  );
-  curY += 34;
-
-  drawSolidLine(ctx, padX, rightX, curY);
-  curY += 12;
-
-  if (hasExtraToCollect) {
-    drawKeyValueRow(
-      ctx,
-      padX,
-      rightX,
-      curY,
-      'EXTRA AMOUNT TO COLLECT:',
-      formatCurrency(Math.abs(data.balanceServicesValue)),
-      { fontSize: 12, weight: 700 }
-    );
-    curY += 22;
     drawSolidLine(ctx, padX, rightX, curY);
     curY += 12;
-  }
 
-  if (isPackageClosed) {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = '#000000';
-    ctx.font = `700 12px ${THERMAL_FONT}`;
-    ctx.fillText('*** PACKAGE CLOSED ***', logicalWidth / 2, curY);
-    curY += 22;
-    drawSolidLine(ctx, padX, rightX, curY);
-    curY += 12;
-  } else {
-    curY += 2;
+    if (hasExtraToCollect) {
+      drawKeyValueRow(
+        ctx,
+        padX,
+        rightX,
+        curY,
+        'EXTRA AMOUNT TO COLLECT:',
+        formatCurrency(Math.abs(data.balanceServicesValue)),
+        { fontSize: 12, weight: 700 }
+      );
+      curY += 22;
+      drawSolidLine(ctx, padX, rightX, curY);
+      curY += 12;
+    }
+
+    if (isPackageClosed) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#000000';
+      ctx.font = `700 12px ${THERMAL_FONT}`;
+      ctx.fillText('*** PACKAGE CLOSED ***', logicalWidth / 2, curY);
+      curY += 22;
+      drawSolidLine(ctx, padX, rightX, curY);
+      curY += 12;
+    } else {
+      curY += 2;
+    }
   }
 
   // 7. Footer
