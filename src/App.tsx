@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   Building2,
   CheckCircle2,
   LayoutDashboard,
@@ -13,6 +14,10 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { BranchesView } from './components/BranchesView';
+import {
+  CachedPackageServicesEntry,
+  CustomerPerformanceView,
+} from './components/CustomerPerformanceView';
 import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
 import { ManagersView } from './components/ManagersView';
@@ -99,6 +104,13 @@ export default function App() {
     useState<SoldPackage | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<Error | null>(null);
+  const packageServicesCacheRef = useRef<Map<string, CachedPackageServicesEntry>>(
+    new Map()
+  );
+
+  useEffect(() => {
+    packageServicesCacheRef.current.clear();
+  }, [firebaseUser?.uid]);
 
   if (syncError) {
     throw syncError;
@@ -554,6 +566,7 @@ export default function App() {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'customer-performance', label: 'Customer Performance', icon: BarChart3 },
     { id: 'branches', label: 'Branches', icon: Building2 },
     { id: 'managers', label: 'Managers', icon: UserCog },
     ...(isSuperOwner
@@ -674,6 +687,8 @@ export default function App() {
               <h1 className="font-display font-semibold text-slate-900 truncate">
                 {activeTab === 'dashboard'
                   ? 'Dashboard'
+                  : activeTab === 'customer-performance'
+                  ? 'Customer Performance'
                   : activeTab === 'branches'
                   ? 'Branches'
                   : activeTab === 'managers'
@@ -719,6 +734,14 @@ export default function App() {
               currentUsername={session.username}
               onCreateOwner={handleCreateOwner}
               onDeleteOwner={handleDeleteOwner}
+            />
+          ) : activeTab === 'customer-performance' ? (
+            <CustomerPerformanceView
+              soldPackages={db.soldPackages}
+              branches={db.branches}
+              managers={db.managers}
+              owners={db.owners}
+              servicesCacheRef={packageServicesCacheRef}
             />
           ) : activeTab === 'branches' ? (
             <BranchesView

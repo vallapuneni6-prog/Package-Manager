@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
-  CalendarDays,
   Download,
   History,
   Pencil,
@@ -23,7 +22,6 @@ import {
 } from '../data/salonStore';
 import { ManagerAccount, OwnerAccount, SalonBranch, SoldPackage } from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
-import { CustomerVisitCalendarModal } from './CustomerVisitCalendarModal';
 import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
 import { ImportPackagesModal } from './ImportPackagesModal';
 import { OwnerEditPackageModal } from './OwnerEditPackageModal';
@@ -81,10 +79,6 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);
   const [deletingPackage, setDeletingPackage] = useState<SoldPackage | null>(null);
-  const [calendarCustomer, setCalendarCustomer] = useState<{
-    mobileNo: string;
-    customerName: string;
-  } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
   const hasUnassignedPackages = useMemo(
@@ -545,22 +539,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-3.5 px-5 font-mono tabular-nums whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCalendarCustomer({
-                              mobileNo: item.customerMobileNo,
-                              customerName: item.customerName,
-                            })
-                          }
-                          title="View customer visit calendar"
-                          aria-label={`View visit calendar for ${item.customerName} (${item.customerMobileNo})`}
-                          className="inline-flex items-center gap-1.5 text-naturals-700 hover:text-naturals-900 hover:underline font-medium cursor-pointer"
-                        >
-                          <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>{item.customerMobileNo}</span>
-                        </button>
+                      <td className="py-3.5 px-5 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {item.customerMobileNo}
                       </td>
                       <td className="py-3.5 px-5 whitespace-nowrap">
                         <span className="text-slate-800 tabular-nums">
@@ -662,14 +642,6 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
         soldPackage={deletingPackage}
         onClose={() => setDeletingPackage(null)}
         onConfirmDelete={onDeletePackage}
-      />
-
-      <CustomerVisitCalendarModal
-        customer={calendarCustomer}
-        soldPackages={branchScopedPackages}
-        managers={managers}
-        owners={owners}
-        onClose={() => setCalendarCustomer(null)}
       />
     </div>
   );

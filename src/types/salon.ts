@@ -141,4 +141,9 @@ export interface SalonDatabaseState {
   soldPackages: SoldPackage[];
 }
 
-export type OwnerSidebarTab = 'dashboard' | 'branches' | 'managers' | 'owners';
+export type OwnerSidebarTab =
+  | 'dashboard'
+  | 'customer-performance'
+  | 'branches'
+  | 'managers'
+  | 'owners';
