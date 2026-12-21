@@ -42,7 +42,7 @@ function buildOwnerCredentialsMessage(creds: SharedOwnerCredentials): string {
   const loginUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
   return [
-    `Naturals Salon Package Manager - Owner Login`,
+    `Salon Package Manager - Owner Login`,
     `Name: ${creds.name}`,
     `Username: ${creds.username}`,
     `Password: ${creds.password}`,

@@ -42,7 +42,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   unauthorizedUser,
   authError,
 }) => {
-  const [imageFailed, setImageFailed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState('');
   const [statusNotice, setStatusNotice] = useState('');
@@ -152,66 +151,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const displayError = localError || authError;
 
   return (
-    <div className="min-h-screen bg-[#faf8fc] flex flex-col lg:flex-row">
-      {/* Left Visual Column */}
-      <div className="relative lg:w-5/12 min-h-[260px] lg:min-h-screen bg-naturals-950 overflow-hidden shrink-0">
-        {!imageFailed ? (
-          <img
-            src="/src/assets/images/salon_studio_interior_1797492219229.jpg"
-            alt="Minimalist luxury salon reception and styling stations"
-            referrerPolicy="no-referrer"
-            onError={() => setImageFailed(true)}
-            className="absolute inset-0 w-full h-full object-cover"
-          />
-        ) : (
-          <div className="absolute inset-0 bg-gradient-to-br from-naturals-950 via-naturals-900 to-naturals-800 flex items-center justify-center">
-            <Scissors className="w-16 h-16 text-naturals-300/40" aria-hidden="true" />
+    <div className="min-h-screen bg-[#f5f7fa] flex items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
+      <div className="w-full max-w-md">
+        <div className="mb-6 text-center">
+          <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-naturals-950 text-white mb-3 shadow-xs">
+            <Scissors className="w-5 h-5" aria-hidden="true" />
           </div>
-        )}
-        <div
-          className="absolute inset-0 bg-gradient-to-t from-naturals-950/90 via-naturals-950/40 to-naturals-900/25"
-          aria-hidden="true"
-        />
-        <div className="relative z-10 h-full flex flex-col justify-between p-8 lg:p-12 text-white">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-naturals-700 text-white">
-              <Scissors className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <span className="font-display text-lg font-semibold tracking-tight whitespace-nowrap">
-              Naturals Salon
-            </span>
-          </div>
-
-          <div className="max-w-md pt-12 lg:pt-0">
-            <p className="text-xs font-medium text-naturals-200 tracking-wide mb-2">
-              Studio Operations & Package Ledger
-            </p>
-            <h1 className="font-display text-2xl lg:text-3xl font-semibold leading-tight text-white [text-wrap:balance]">
-              Fast customer lookup at the desk, complete package analytics for ownership.
-            </h1>
-            <p className="mt-3 text-sm text-slate-300 leading-relaxed">
-              Owners and managers sign in simply with their Username and Password.
-            </p>
-          </div>
+          <h1 className="font-display text-2xl font-semibold text-slate-900 tracking-tight">
+            Salon Package Manager
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-600">
+            Select your role and sign in with your username and password.
+          </p>
         </div>
-      </div>
 
-      {/* Right Login Column */}
-      <div className="flex-1 flex items-center justify-center px-6 py-12 lg:px-16">
-        <div className="w-full max-w-md">
-          <div className="mb-7">
-            <p className="text-xs font-medium text-slate-500 mb-1.5">
-              Naturals Salon Network
-            </p>
-            <h2 className="font-display text-2xl font-semibold text-slate-900 tracking-tight">
-              Sign in to Salon Package Manager
-            </h2>
-            <p className="mt-2 text-sm text-slate-600">
-              Select your role and enter your username and password to continue.
-            </p>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 shadow-xs space-y-5">
             {unauthorizedUser ? (
               <div className="space-y-4">
                 <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 flex items-start gap-3">
@@ -451,12 +405,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
           </div>
 
-          <p className="mt-5 text-xs text-slate-500 text-center">
-            {USE_LOCAL_MOCK_DATA
-              ? 'Local Demo Mode: all changes stay in your browser. Database connection is preserved for later.'
-              : 'Both Manager and Owner views sync live with your cloud Firestore database.'}
-          </p>
-        </div>
+        <p className="mt-5 text-xs text-slate-500 text-center">
+          {USE_LOCAL_MOCK_DATA
+            ? 'Local Demo Mode: all changes stay in your browser. Database connection is preserved for later.'
+            : 'Both Manager and Owner views sync live with your cloud Firestore database.'}
+        </p>
       </div>
     </div>
   );

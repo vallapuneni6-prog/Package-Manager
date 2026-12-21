@@ -500,10 +500,10 @@ export default function App() {
 
   if (!authReady || (firebaseUser && isResolvingAccess)) {
     return (
-      <div className="min-h-screen bg-[#faf8fc] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#f5f7fa] flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3 text-slate-600">
           <Loader2 className="w-7 h-7 text-naturals-700 animate-spin" aria-hidden="true" />
-          <p className="text-sm font-medium">Connecting to Naturals Package Manager…</p>
+          <p className="text-sm font-medium">Connecting to Salon Package Manager…</p>
         </div>
       </div>
     );
@@ -583,8 +583,8 @@ export default function App() {
             <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-naturals-700 text-white shrink-0">
               <Scissors className="w-4 h-4" aria-hidden="true" />
             </span>
-            <span className="font-display text-base font-semibold text-white tracking-tight truncate">
-              Naturals Owner
+            <span className="font-display text-sm font-semibold text-white tracking-tight leading-tight">
+              Salon Package Manager
             </span>
           </div>
           <button
@@ -646,7 +646,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#faf8fc] flex">
+    <div className="min-h-screen bg-[#f5f7fa] flex">
       {/* Desktop Sidebar (240px) */}
       <aside className="hidden lg:block w-60 shrink-0 border-r border-naturals-900 sticky top-0 h-screen">
         {sidebarContent}

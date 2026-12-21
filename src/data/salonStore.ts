@@ -1,7 +1,7 @@
 import { SoldPackage, SoldServiceItem } from '../types/salon';
 
 export const DEFAULT_BRANCH_ID = 'madinaguda';
-export const DEFAULT_BRANCH_NAME = 'Naturals · Madinaguda';
+export const DEFAULT_BRANCH_NAME = 'Main Salon Branch';
 
 export function makeBranchId(name: string): string {
   const cleaned = name

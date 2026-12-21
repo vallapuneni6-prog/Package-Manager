@@ -197,7 +197,7 @@ export function exportPackagesToCsv(soldPackages: SoldPackage[], filenameSuffix 
     ? `_${filenameSuffix.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`
     : '';
   link.href = url;
-  link.download = `naturals_packages${cleanSuffix}_${todayFormatted}.csv`;
+  link.download = `salon_packages${cleanSuffix}_${todayFormatted}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -222,7 +222,7 @@ export function downloadSamplePackagesCsv(): void {
   const sampleRows = [
     [
       'SLN-2001',
-      'Naturals · Madinaguda',
+      'Main Branch',
       'Priya Nair',
       '9849012345',
       'Pay 10000 Get 13000',
@@ -235,7 +235,7 @@ export function downloadSamplePackagesCsv(): void {
     ],
     [
       'SLN-2002',
-      'Naturals · Madinaguda',
+      'Main Branch',
       'Deepak Verma',
       '9849054321',
       'Pay 5000 Get 6500',
@@ -248,7 +248,7 @@ export function downloadSamplePackagesCsv(): void {
     ],
     [
       'SLN-2003',
-      'Naturals · Madinaguda',
+      'Main Branch',
       'Lakshmi Rao',
       '9849098765',
       'Pay 5000 Get 0',
@@ -271,7 +271,7 @@ export function downloadSamplePackagesCsv(): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'naturals_packages_sample_DD-MM-YY.csv';
+  link.download = 'salon_packages_sample_DD-MM-YY.csv';
   document.body.appendChild(link);
   link.click();
   link.remove();

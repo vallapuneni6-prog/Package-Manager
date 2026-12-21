@@ -50,7 +50,7 @@ function buildCredentialsMessage(creds: SharedManagerCredentials): string {
   const loginUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
   return [
-    `Naturals Salon Package Manager - Login Details`,
+    `Salon Package Manager - Login Details`,
     `Name: ${creds.name}`,
     `Branch: ${creds.branchName}`,
     `Username: ${creds.username}`,

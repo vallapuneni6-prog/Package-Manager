@@ -443,7 +443,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
             <Building2 className="w-8 h-8 text-slate-300 mx-auto mb-2" aria-hidden="true" />
             <p className="text-sm font-medium text-slate-900">No salon branches added yet</p>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              Add your first branch (for example, Naturals · Madinaguda) so you can assign managers and keep branch package data separate.
+              Add your first branch (for example, Main Branch · Madinaguda) so you can assign managers and keep branch package data separate.
             </p>
             {canCrud && (
               <button
@@ -631,7 +631,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                       setName(e.target.value);
                       if (formError) setFormError('');
                     }}
-                    placeholder="e.g. Naturals · Kukatpally"
+                    placeholder="e.g. Main Branch · Kukatpally"
                     autoFocus
                     className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
                   />
@@ -740,7 +740,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                     ) : (
                       <div className="flex flex-col items-center gap-0.5 text-slate-400">
                         <ImageIcon className="w-4 h-4" aria-hidden="true" />
-                        <span className="text-[11px]">Default Naturals</span>
+                        <span className="text-[11px]">Default Logo</span>
                       </div>
                     )}
                   </div>
@@ -771,7 +771,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                     </div>
 
                     <p className="text-[11px] leading-snug text-slate-500">
-                      Auto-converted to black &amp; white for thermal print. Leave empty to use the Naturals logo.
+                      Auto-converted to black &amp; white for thermal print. Leave empty to use the default logo.
                     </p>
                   </div>
                 </div>
