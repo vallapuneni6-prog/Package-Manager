@@ -17,6 +17,7 @@ import {
   formatDateShort,
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
+  getTodayDateInputValue,
   ImportedPackageInput,
   parseDateToYmd,
   resolveStaffTag,
@@ -226,6 +227,38 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     activePeriodLabel,
   ]);
 
+  const dailyRevenueStats = useMemo(() => {
+    const todayYmd = getTodayDateInputValue();
+    let packageRevenue = 0;
+    let regularRevenue = 0;
+
+    for (const item of branchScopedPackages) {
+      if (parseDateToYmd(item.assignedAt) === todayYmd) {
+        packageRevenue += item.packageValue;
+      }
+    }
+
+    for (const inv of regularInvoices) {
+      if (branchFilter !== 'all') {
+        if (branchFilter === '__unassigned__') {
+          if (inv.branchId) continue;
+        } else if (inv.branchId !== branchFilter) {
+          continue;
+        }
+      }
+      if (parseDateToYmd(inv.date || inv.createdAt) === todayYmd) {
+        regularRevenue += Number.isFinite(inv.serviceValue) ? inv.serviceValue : 0;
+      }
+    }
+
+    return {
+      todayLabel: formatDateShort(`${todayYmd}T12:00:00`),
+      packageRevenue,
+      regularRevenue,
+      totalRevenue: packageRevenue + regularRevenue,
+    };
+  }, [branchScopedPackages, regularInvoices, branchFilter]);
+
   const stats = useMemo(() => {
     let totalPackagesValue = 0;
     let pendingServicesValue = 0;
@@ -339,10 +372,10 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Package Statistics Strip */}
-      <section aria-label="Package statistics">
-        <div className="grid grid-cols-1 lg:grid-cols-3 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          <div className="p-6 flex flex-col justify-between gap-2">
+      {/* Package Statistics Strip (desktop only; mobile uses pinned footer bar) */}
+      <section aria-label="Package statistics" className="hidden lg:block">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+          <div className="bg-white p-5 flex flex-col justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Total Packages Value · {activeBranchLabel}
               {activePeriodLabel ? ` · ${activePeriodLabel}` : ''}
@@ -358,7 +391,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             </span>
           </div>
 
-          <div className="p-6 flex flex-col justify-between gap-2">
+          <div className="bg-white p-5 flex flex-col justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Pending Services Value · {activeBranchLabel}
               {activePeriodLabel ? ` · ${activePeriodLabel}` : ''}
@@ -374,7 +407,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             </span>
           </div>
 
-          <div className="p-6 flex flex-col justify-between gap-2">
+          <div className="bg-white p-5 flex flex-col justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Total Revenue · {monthlyRevenueStats.periodLabel} · {activeBranchLabel}
             </span>
@@ -384,6 +417,19 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             <span className="text-xs text-slate-500 tabular-nums">
               Packages: {formatCurrency(monthlyRevenueStats.packageRevenue)} + Regular:{' '}
               {formatCurrency(monthlyRevenueStats.regularRevenue)}
+            </span>
+          </div>
+
+          <div className="bg-white p-5 flex flex-col justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">
+              Total Revenue · Today ({dailyRevenueStats.todayLabel}) · {activeBranchLabel}
+            </span>
+            <span className="font-display text-3xl font-semibold text-sky-700 tabular-nums tracking-tight">
+              {formatCurrency(dailyRevenueStats.totalRevenue)}
+            </span>
+            <span className="text-xs text-slate-500 tabular-nums">
+              Packages: {formatCurrency(dailyRevenueStats.packageRevenue)} + Regular:{' '}
+              {formatCurrency(dailyRevenueStats.regularRevenue)}
             </span>
           </div>
         </div>

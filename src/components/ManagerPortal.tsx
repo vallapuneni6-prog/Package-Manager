@@ -4,7 +4,6 @@ import {
   History,
   LayoutDashboard,
   LogOut,
-  Menu,
   MessageCircle,
   Package,
   ReceiptText,
@@ -136,7 +135,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const [activeTab, setActiveTab] = useState<'dashboard' | 'packages' | 'regular-bills'>(
     'dashboard'
   );
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isTodaySummaryOpen, setIsTodaySummaryOpen] = useState(false);
 
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [isRegularBillModalOpen, setIsRegularBillModalOpen] = useState(false);
@@ -625,14 +624,6 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               Salon Package Manager
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsMobileSidebarOpen(false)}
-            aria-label="Close navigation menu"
-            className="lg:hidden p-1.5 text-naturals-300 hover:text-white rounded-md"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         <nav aria-label="Manager sidebar navigation" className="p-3 space-y-1">
@@ -645,7 +636,6 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 type="button"
                 onClick={() => {
                   setActiveTab(item.id);
-                  setIsMobileSidebarOpen(false);
                 }}
                 aria-current={isActive ? 'page' : undefined}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
@@ -690,57 +680,86 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         {sidebarContent}
       </aside>
 
-      {/* Mobile Sidebar Overlay */}
-      {isMobileSidebarOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex print:hidden">
-          <div
-            className="fixed inset-0 bg-slate-950/50"
-            onClick={() => setIsMobileSidebarOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-50 w-64 max-w-[80vw] h-full shadow-xl">
-            {sidebarContent}
-          </aside>
-        </div>
-      )}
-
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar */}
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 print:hidden">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Mobile App Header + Direct Tabs */}
+        <header className="lg:hidden sticky top-0 z-30 bg-naturals-950 text-white shadow-sm print:hidden">
+          <div className="px-4 h-12 flex items-center justify-between gap-3 border-b border-naturals-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-naturals-700 text-white shrink-0">
+                <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-display text-sm font-semibold leading-tight truncate">
+                  {session.branch}
+                </p>
+                <p className="text-[10px] text-naturals-300 leading-tight truncate">
+                  {session.name}
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => setIsMobileSidebarOpen(true)}
-              aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+              onClick={onLogout}
+              aria-label="Sign Out"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-naturals-200 hover:text-white hover:bg-naturals-900 rounded-lg transition-colors shrink-0 cursor-pointer"
             >
-              <Menu className="w-5 h-5" />
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Exit</span>
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 whitespace-nowrap">Manager Dashboard</span>
-              <span className="text-slate-300" aria-hidden="true">
-                /
-              </span>
-              <h1 className="font-display font-semibold text-slate-900 truncate">
-                {activeTab === 'dashboard'
-                  ? 'Dashboard'
-                  : activeTab === 'packages'
-                  ? 'Packages'
-                  : 'Regular Bills'}
-              </h1>
-            </div>
+          </div>
+          <nav
+            aria-label="Manager mobile navigation"
+            className="grid grid-cols-3 bg-white border-b border-slate-200"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'border-naturals-700 text-naturals-700 bg-naturals-50/60'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </header>
+
+        {/* Desktop Top Bar */}
+        <header className="hidden lg:flex h-16 bg-white border-b border-slate-200 px-8 items-center justify-between gap-4 sticky top-0 z-30 print:hidden">
+          <div className="flex items-center gap-2 text-sm min-w-0">
+            <span className="text-slate-500 whitespace-nowrap">Manager Dashboard</span>
+            <span className="text-slate-300" aria-hidden="true">
+              /
+            </span>
+            <h1 className="font-display font-semibold text-slate-900 truncate">
+              {activeTab === 'dashboard'
+                ? 'Dashboard'
+                : activeTab === 'packages'
+                ? 'Packages'
+                : 'Regular Bills'}
+            </h1>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs text-slate-500 whitespace-nowrap">
+            <span className="text-xs text-slate-500 whitespace-nowrap">
               {session.branch}
             </span>
           </div>
         </header>
 
         {activeTab === 'packages' ? (
-          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 print:hidden">
+          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 print:hidden">
             <section
               aria-label="Current month packages reference table"
               className="bg-white border border-slate-200 rounded-xl overflow-hidden"
@@ -852,7 +871,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </section>
           </main>
         ) : activeTab === 'regular-bills' ? (
-          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 print:hidden">
+          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 print:hidden">
             <section
               aria-label="Current month regular bills reference table"
               className="bg-white border border-slate-200 rounded-xl overflow-hidden"
@@ -958,7 +977,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </main>
         ) : (
           /* Main Focused Desk Workspace */
-          <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 lg:py-10 print:py-0 print:px-0">
+          <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-24 lg:py-10 print:py-0 print:px-0">
             {statusBanner && (
           <div
             role="status"
@@ -979,8 +998,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </div>
         )}
 
-        {/* Today's Totals Strip (4 KPI Cards) */}
-        <section aria-label="Today's totals" className="mb-6 print:hidden">
+        {/* Today's Totals Strip (4 KPI Cards — desktop only; mobile uses pinned footer bar) */}
+        <section aria-label="Today's totals" className="hidden lg:block mb-6 print:hidden">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
             <div className="p-5 flex flex-col justify-between gap-1.5">
               <span className="text-xs font-medium text-slate-500">
@@ -1036,7 +1055,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         </section>
 
         {/* Mobile Number Search Section */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 print:hidden">
+        <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-8 print:hidden">
           <h1 className="font-display text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
             Customer Package Lookup
           </h1>
@@ -1504,6 +1523,148 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         branches={managerBranchesForHistory}
         onClose={() => setHistoryPackage(null)}
       />
+
+      {/* Mobile Pinned Footer Totals Bar (hidden while viewing invoice or printing) */}
+      {!invoiceSnapshot && (
+        <footer
+          aria-label="Today's totals footer bar"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)] print:hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setIsTodaySummaryOpen(true)}
+            aria-label="View full today's summary"
+            className="w-full grid grid-cols-4 divide-x divide-slate-200 text-center cursor-pointer active:bg-slate-50 transition-colors"
+          >
+            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                Pkg
+              </span>
+              <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
+                {formatCurrency(todayStats.totalPackageValueToday)}
+              </span>
+            </div>
+
+            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                Used
+              </span>
+              <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
+                {formatCurrency(todayStats.totalServiceValueToday)}
+              </span>
+            </div>
+
+            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                Reg
+              </span>
+              <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
+                {formatCurrency(todayStats.regularBillsToday)}
+              </span>
+            </div>
+
+            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-naturals-50/80">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-naturals-800 leading-tight">
+                Total
+              </span>
+              <span className="text-xs font-mono font-bold text-naturals-900 tabular-nums truncate max-w-full mt-0.5">
+                {formatCurrency(todayStats.totalSaleToday)}
+              </span>
+            </div>
+          </button>
+        </footer>
+      )}
+
+      {/* Mobile Today's Summary Bottom Sheet */}
+      {isTodaySummaryOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-today-summary-title"
+          onClick={() => setIsTodaySummaryOpen(false)}
+        >
+          <div
+            className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="mobile-today-summary-title"
+                  className="font-display text-base font-semibold text-slate-900"
+                >
+                  Today&apos;s Summary
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {session.branch} · {formatDateShort(`${todayYmd}T12:00:00`)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTodaySummaryOpen(false)}
+                aria-label="Close today's summary"
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-px bg-slate-200">
+              <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                <span className="text-xs font-medium text-slate-500">
+                  Total Package Value
+                </span>
+                <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
+                  {formatCurrency(todayStats.totalPackageValueToday)}
+                </span>
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  {todayStats.newPackagesCount}{' '}
+                  {todayStats.newPackagesCount === 1 ? 'package' : 'packages'} sold
+                </span>
+              </div>
+
+              <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                <span className="text-xs font-medium text-slate-500">
+                  Total Service Value
+                </span>
+                <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
+                  {formatCurrency(todayStats.totalServiceValueToday)}
+                </span>
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  {todayStats.serviceEntriesCount}{' '}
+                  {todayStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
+                </span>
+              </div>
+
+              <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                <span className="text-xs font-medium text-slate-500">
+                  Regular Bills Today
+                </span>
+                <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
+                  {formatCurrency(todayStats.regularBillsToday)}
+                </span>
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  {todayStats.regularBillsCount}{' '}
+                  {todayStats.regularBillsCount === 1 ? 'bill' : 'bills'} issued
+                </span>
+              </div>
+
+              <div className="bg-naturals-50/80 p-4 flex flex-col justify-between gap-1">
+                <span className="text-xs font-semibold text-naturals-800">
+                  Total Sale Today
+                </span>
+                <span className="font-display text-xl font-semibold text-naturals-900 tabular-nums">
+                  {formatCurrency(todayStats.totalSaleToday)}
+                </span>
+                <span className="text-[11px] text-naturals-700">
+                  Packages + Regular
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
