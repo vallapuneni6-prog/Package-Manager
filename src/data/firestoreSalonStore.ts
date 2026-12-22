@@ -44,6 +44,9 @@ import {
   SoldServiceItem,
 } from '../types/salon';
 import {
+  buildTimestampForDate,
+  compareRegularInvoicesNewestFirst,
+  compareSoldPackagesNewestFirst,
   DEFAULT_BRANCH_ID,
   DEFAULT_BRANCH_NAME,
   formatDateShort,
@@ -321,13 +324,7 @@ export function subscribeSoldPackages(
           services: Array.isArray(data.services) ? data.services : [],
         };
       });
-      if (branchId) {
-        rows.sort((a, b) => {
-          const timeA = new Date(a.assignedAt).getTime() || 0;
-          const timeB = new Date(b.assignedAt).getTime() || 0;
-          return timeB - timeA;
-        });
-      }
+      rows.sort(compareSoldPackagesNewestFirst);
       onData(rows);
     },
     (error) => {
@@ -789,9 +786,7 @@ export async function quickAssignPackageInFirestore(
   );
   const receiptNo = getNextReceiptNo([...branchSold, ...branchRegular], branchCode);
   const nowIso = new Date().toISOString();
-  const assignedAt = payload.date
-    ? new Date(`${payload.date}T12:00:00`).toISOString()
-    : nowIso;
+  const assignedAt = payload.date ? buildTimestampForDate(payload.date) : nowIso;
 
   const custRef = doc(db, 'customers', customerId);
   const pkgRef = doc(db, 'packages', pkgId);
@@ -1524,7 +1519,7 @@ export async function updateSoldPackageByOwnerInFirestore(
   const existingYmd = parseDateToYmd(existingData.assignedAt) || '';
   const assignedAt =
     input.assignedDate && input.assignedDate !== existingYmd
-      ? new Date(`${input.assignedDate}T12:00:00`).toISOString()
+      ? buildTimestampForDate(input.assignedDate)
       : existingData.assignedAt || nowIso;
 
   const normalizedServices = input.services.map((srv) => ({
@@ -1792,13 +1787,7 @@ export function subscribeRegularInvoices(
           serviceValue: Number(data.serviceValue ?? 0),
         };
       });
-      rows.sort((a, b) => {
-        const dateCmp = (b.date || '').localeCompare(a.date || '');
-        if (dateCmp !== 0) return dateCmp;
-        const timeA = new Date(a.createdAt).getTime() || 0;
-        const timeB = new Date(b.createdAt).getTime() || 0;
-        return timeB - timeA;
-      });
+      rows.sort(compareRegularInvoicesNewestFirst);
       onData(rows);
     },
     (error) => {

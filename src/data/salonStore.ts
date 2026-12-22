@@ -1,4 +1,4 @@
-import { SoldPackage, SoldServiceItem } from '../types/salon';
+import { RegularInvoice, SoldPackage, SoldServiceItem } from '../types/salon';
 
 export const DEFAULT_BRANCH_ID = 'madinaguda';
 export const DEFAULT_BRANCH_NAME = 'Main Salon Branch';
@@ -185,4 +185,101 @@ export function resolveStaffTag(
     return 'Owner / Staff';
   }
   return '—';
+}
+
+export function extractIdTimestampMs(id?: string): number {
+  if (!id) return 0;
+  const match = /^[a-z]+_(\d{10,15})(?:_|$)/i.exec(id);
+  if (!match) return 0;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export function extractReceiptNumericSuffix(receiptNo?: string): number {
+  if (!receiptNo) return 0;
+  const match = /(\d+)\s*$/.exec(receiptNo.trim());
+  if (!match) return 0;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export function buildTimestampForDate(dateInput?: string): string {
+  const now = new Date();
+  const ymd = dateInput ? parseDateToYmd(dateInput) : null;
+  if (!ymd) return now.toISOString();
+  const [yyyy, mm, dd] = ymd.split('-').map(Number);
+  const combined = new Date(
+    yyyy,
+    mm - 1,
+    dd,
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    now.getMilliseconds()
+  );
+  return Number.isNaN(combined.getTime()) ? now.toISOString() : combined.toISOString();
+}
+
+export function getSoldPackageSortTimestampMs(pkg: SoldPackage): number {
+  const assignedMs = new Date(pkg.assignedAt).getTime() || 0;
+  const idMs = extractIdTimestampMs(pkg.id);
+  // Legacy records assigned with noon placeholder share identical timestamps per day;
+  // use the real creation epoch encoded in the document ID when it falls on the same date.
+  if (idMs > 0 && assignedMs > 0) {
+    const assignedYmd = parseDateToYmd(pkg.assignedAt);
+    const idYmd = parseDateToYmd(new Date(idMs).toISOString());
+    if (assignedYmd && idYmd && assignedYmd === idYmd) {
+      return idMs;
+    }
+  }
+  return assignedMs || idMs || (pkg.updatedAt ? new Date(pkg.updatedAt).getTime() || 0 : 0);
+}
+
+export function compareSoldPackagesNewestFirst(a: SoldPackage, b: SoldPackage): number {
+  const dateA = parseDateToYmd(a.assignedAt) || '';
+  const dateB = parseDateToYmd(b.assignedAt) || '';
+  if (dateA !== dateB) return dateB.localeCompare(dateA);
+
+  const timeA = getSoldPackageSortTimestampMs(a);
+  const timeB = getSoldPackageSortTimestampMs(b);
+  if (timeA !== timeB) return timeB - timeA;
+
+  const idMsDiff = extractIdTimestampMs(b.id) - extractIdTimestampMs(a.id);
+  if (idMsDiff !== 0) return idMsDiff;
+
+  const receiptDiff =
+    extractReceiptNumericSuffix(b.receiptNo) - extractReceiptNumericSuffix(a.receiptNo);
+  if (receiptDiff !== 0) return receiptDiff;
+
+  const updA = a.updatedAt ? new Date(a.updatedAt).getTime() || 0 : 0;
+  const updB = b.updatedAt ? new Date(b.updatedAt).getTime() || 0 : 0;
+  if (updA !== updB) return updB - updA;
+
+  return (b.id || '').localeCompare(a.id || '');
+}
+
+export function compareRegularInvoicesNewestFirst(
+  a: RegularInvoice,
+  b: RegularInvoice
+): number {
+  const dateA = parseDateToYmd(a.date || a.createdAt) || '';
+  const dateB = parseDateToYmd(b.date || b.createdAt) || '';
+  if (dateA !== dateB) return dateB.localeCompare(dateA);
+
+  const timeA = new Date(a.createdAt).getTime() || extractIdTimestampMs(a.id);
+  const timeB = new Date(b.createdAt).getTime() || extractIdTimestampMs(b.id);
+  if (timeA !== timeB) return timeB - timeA;
+
+  const idMsDiff = extractIdTimestampMs(b.id) - extractIdTimestampMs(a.id);
+  if (idMsDiff !== 0) return idMsDiff;
+
+  const receiptDiff =
+    extractReceiptNumericSuffix(b.receiptNo) - extractReceiptNumericSuffix(a.receiptNo);
+  if (receiptDiff !== 0) return receiptDiff;
+
+  const updA = a.updatedAt ? new Date(a.updatedAt).getTime() || 0 : 0;
+  const updB = b.updatedAt ? new Date(b.updatedAt).getTime() || 0 : 0;
+  if (updA !== updB) return updB - updA;
+
+  return (b.id || '').localeCompare(a.id || '');
 }

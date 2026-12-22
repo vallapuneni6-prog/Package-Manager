@@ -6,6 +6,7 @@ import {
   formatDateShort,
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
+  getSoldPackageSortTimestampMs,
   parseDateToYmd,
   resolveStaffTag,
 } from '../data/salonStore';
@@ -142,7 +143,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
   const setBranchFilter = onBranchFilterChange ?? setLocalBranchFilter;
   const [segmentFilter, setSegmentFilter] = useState<SegmentFilter>('all');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
-  const [sortOption, setSortOption] = useState<SortOption>('most-visits');
+  const [sortOption, setSortOption] = useState<SortOption>('newest-activity');
   const [servicesByPkgId, setServicesByPkgId] = useState<Record<string, SoldServiceItem[]>>({});
   const [isLoadingServices, setIsLoadingServices] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -339,11 +340,12 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
     };
 
     for (const pkg of activePackages) {
+      const pkgActivityIso = new Date(getSoldPackageSortTimestampMs(pkg)).toISOString();
       const bucket = ensureBucket(
         pkg.customerMobileNo,
         pkg.customerId || pkg.id,
         pkg.customerName,
-        pkg.assignedAt
+        pkgActivityIso
       );
       const used = getSoldPackageServicesUsed(pkg);
       const balance = Math.max(0, pkg.serviceValue - used);
@@ -357,10 +359,10 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
         if (matchedBranch) bucket.branchSet.add(matchedBranch.name);
       }
       if (
-        (new Date(pkg.assignedAt).getTime() || 0) >=
+        (new Date(pkgActivityIso).getTime() || 0) >=
         (new Date(bucket.latestActivityAt).getTime() || 0)
       ) {
-        bucket.latestActivityAt = pkg.assignedAt;
+        bucket.latestActivityAt = pkgActivityIso;
         bucket.customerName = pkg.customerName;
       }
 
@@ -415,7 +417,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
         pushDate(bucket.monthServiceDates, monthKey, dateYmd);
         bucket.allPackageVisitDates.add(dateYmd);
         bucket.allVisitDates.add(dateYmd);
-        const srvIso = `${dateYmd}T12:00:00`;
+        const srvIso = srv.createdAt || `${dateYmd}T12:00:00`;
         if (
           (new Date(srvIso).getTime() || 0) >=
           (new Date(bucket.latestActivityAt).getTime() || 0)
@@ -619,10 +621,11 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
         return a.customerName.localeCompare(b.customerName);
       }
       if (sortOption === 'newest-activity') {
-        return (
+        const diff =
           (new Date(b.latestActivityAt).getTime() || 0) -
-          (new Date(a.latestActivityAt).getTime() || 0)
-        );
+          (new Date(a.latestActivityAt).getTime() || 0);
+        if (diff !== 0) return diff;
+        return a.customerName.localeCompare(b.customerName);
       }
       return a.customerName.localeCompare(b.customerName);
     });

@@ -14,6 +14,7 @@ import {
   OwnerUpdateSoldPackageInput,
 } from '../data/salonDataClient';
 import {
+  compareSoldPackagesNewestFirst,
   formatCurrency,
   formatDateShort,
   formatPackagePayGetLabel,
@@ -431,10 +432,9 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     });
 
     return [...filtered].sort((a, b) => {
-      const timeA = new Date(a.assignedAt).getTime() || 0;
-      const timeB = new Date(b.assignedAt).getTime() || 0;
+      const cmp = compareSoldPackagesNewestFirst(a, b);
       const effectiveSort = isMobileViewport ? 'newest' : sortOrder;
-      return effectiveSort === 'newest' ? timeB - timeA : timeA - timeB;
+      return effectiveSort === 'newest' ? cmp : -cmp;
     });
   }, [statusScopedPackages, searchQuery, sortOrder, isMobileViewport, managers, owners]);
 

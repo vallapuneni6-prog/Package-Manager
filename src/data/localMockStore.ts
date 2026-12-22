@@ -9,6 +9,9 @@ import {
   SoldServiceItem,
 } from '../types/salon';
 import {
+  buildTimestampForDate,
+  compareRegularInvoicesNewestFirst,
+  compareSoldPackagesNewestFirst,
   DEFAULT_BRANCH_ID,
   DEFAULT_BRANCH_NAME,
   formatDateShort,
@@ -426,11 +429,7 @@ export function subscribeSoldPackages(
     const filtered = branchId
       ? raw.filter((sp) => sp.branchId === branchId)
       : raw;
-    const sorted = [...filtered].sort((a, b) => {
-      const ta = new Date(a.assignedAt).getTime() || 0;
-      const tb = new Date(b.assignedAt).getTime() || 0;
-      return tb - ta;
-    });
+    const sorted = [...filtered].sort(compareSoldPackagesNewestFirst);
     onData(sorted);
   };
   listeners.add(emit);
@@ -744,9 +743,7 @@ export async function quickAssignPackageInFirestore(
   ).filter((ri) => (ri.branchId || DEFAULT_BRANCH_ID) === branchId);
   const receiptNo = getNextReceiptNo([...branchSold, ...branchRegular], branchCode);
   const nowIso = new Date().toISOString();
-  const assignedAt = payload.date
-    ? new Date(`${payload.date}T12:00:00`).toISOString()
-    : nowIso;
+  const assignedAt = payload.date ? buildTimestampForDate(payload.date) : nowIso;
 
   const nextCustomers = [...state.customers];
   const custIdx = nextCustomers.findIndex((c) => c.id === customerId);
@@ -1104,7 +1101,7 @@ export async function updateSoldPackageByOwnerInFirestore(
   const existingYmd = parseDateToYmd(existing.assignedAt) || '';
   const assignedAt =
     input.assignedDate && input.assignedDate !== existingYmd
-      ? new Date(`${input.assignedDate}T12:00:00`).toISOString()
+      ? buildTimestampForDate(input.assignedDate)
       : existing.assignedAt;
 
   const updatedServices: SoldServiceItem[] = input.services.map((srv, idx) => {
@@ -1262,11 +1259,7 @@ export function subscribeRegularInvoices(
     const filtered = branchId
       ? raw.filter((ri) => ri.branchId === branchId)
       : raw;
-    const sorted = [...filtered].sort((a, b) => {
-      const dateCmp = (b.date || '').localeCompare(a.date || '');
-      if (dateCmp !== 0) return dateCmp;
-      return (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0);
-    });
+    const sorted = [...filtered].sort(compareRegularInvoicesNewestFirst);
     onData(sorted);
   };
   listeners.add(emit);

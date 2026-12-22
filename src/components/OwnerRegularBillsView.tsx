@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Pencil, ReceiptText, Search, Trash2, X } from 'lucide-react';
 import {
+  compareRegularInvoicesNewestFirst,
   DEFAULT_BRANCH_ID,
   formatCurrency,
   formatDateShort,
@@ -184,20 +185,21 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
     const effectiveSort: SortOption = isMobileViewport ? 'newest' : sortOption;
     return [...list].sort((a, b) => {
       if (effectiveSort === 'oldest') {
-        return (a.date || a.createdAt).localeCompare(b.date || b.createdAt);
+        return -compareRegularInvoicesNewestFirst(a, b);
       }
       if (effectiveSort === 'amount-desc') {
-        return (Number(b.serviceValue) || 0) - (Number(a.serviceValue) || 0);
+        const diff = (Number(b.serviceValue) || 0) - (Number(a.serviceValue) || 0);
+        return diff !== 0 ? diff : compareRegularInvoicesNewestFirst(a, b);
       }
       if (effectiveSort === 'amount-asc') {
-        return (Number(a.serviceValue) || 0) - (Number(b.serviceValue) || 0);
+        const diff = (Number(a.serviceValue) || 0) - (Number(b.serviceValue) || 0);
+        return diff !== 0 ? diff : compareRegularInvoicesNewestFirst(a, b);
       }
       if (effectiveSort === 'name-asc') {
-        return a.customerName.localeCompare(b.customerName);
+        const nameCmp = a.customerName.localeCompare(b.customerName);
+        return nameCmp !== 0 ? nameCmp : compareRegularInvoicesNewestFirst(a, b);
       }
-      const cmp = (b.date || '').localeCompare(a.date || '');
-      if (cmp !== 0) return cmp;
-      return (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0);
+      return compareRegularInvoicesNewestFirst(a, b);
     });
   }, [
     branchScopedInvoices,

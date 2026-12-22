@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { fetchSoldPackageServices } from '../data/salonDataClient';
 import {
+  compareRegularInvoicesNewestFirst,
+  compareSoldPackagesNewestFirst,
   formatCurrency,
   formatDateShort,
   formatPackagePayGetLabel,
@@ -366,9 +368,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       if (aActive !== bActive) {
         return aActive ? -1 : 1;
       }
-      const timeA = new Date(a.assignedAt).getTime() || 0;
-      const timeB = new Date(b.assignedAt).getTime() || 0;
-      return timeB - timeA;
+      return compareSoldPackagesNewestFirst(a, b);
     });
   }, [db.soldPackages, searchedMobile]);
 
@@ -654,11 +654,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         const ymd = parseDateToYmd(pkg.assignedAt);
         return Boolean(ymd && ymd.startsWith(currentMonthPrefix));
       })
-      .sort((a, b) => {
-        const timeA = new Date(a.assignedAt).getTime() || 0;
-        const timeB = new Date(b.assignedAt).getTime() || 0;
-        return timeB - timeA;
-      });
+      .sort(compareSoldPackagesNewestFirst);
   }, [db.soldPackages, currentMonthPrefix]);
 
   const todayPackages = useMemo(
@@ -683,11 +679,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         const ymd = parseDateToYmd(inv.date || inv.createdAt);
         return Boolean(ymd && ymd.startsWith(currentMonthPrefix));
       })
-      .sort((a, b) => {
-        const cmp = (b.date || '').localeCompare(a.date || '');
-        if (cmp !== 0) return cmp;
-        return (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0);
-      });
+      .sort(compareRegularInvoicesNewestFirst);
   }, [db.regularInvoices, currentMonthPrefix]);
 
   const todayRegularBills = useMemo(
