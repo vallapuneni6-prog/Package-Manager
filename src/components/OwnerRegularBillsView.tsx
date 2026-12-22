@@ -27,6 +27,8 @@ interface OwnerRegularBillsViewProps {
   managers: ManagerAccount[];
   owners?: OwnerAccount[];
   canCrud: boolean;
+  branchFilter?: string;
+  onBranchFilterChange?: (branchId: string) => void;
   onUpdateRegularInvoice: (
     invoiceId: string,
     input: OwnerUpdateRegularInvoiceInput
@@ -66,11 +68,15 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
   managers,
   owners = [],
   canCrud,
+  branchFilter: controlledBranchFilter,
+  onBranchFilterChange,
   onUpdateRegularInvoice,
   onDeleteRegularInvoice,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
+  const branchFilter = controlledBranchFilter ?? localBranchFilter;
+  const setBranchFilter = onBranchFilterChange ?? setLocalBranchFilter;
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [sortOption, setSortOption] = useState<SortOption>('newest');
@@ -106,7 +112,11 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const list = regularInvoices.filter((inv) => {
       if (branchFilter !== 'all') {
-        if ((inv.branchId || DEFAULT_BRANCH_ID) !== branchFilter) return false;
+        if (branchFilter === '__unassigned__') {
+          if (inv.branchId) return false;
+        } else if ((inv.branchId || DEFAULT_BRANCH_ID) !== branchFilter) {
+          return false;
+        }
       }
       const ymd = parseDateToYmd(inv.date || inv.createdAt) || '';
       if (selectedYear !== 'all' && ymd.slice(0, 4) !== selectedYear) return false;
@@ -148,6 +158,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
 
   const activeBranchLabel = useMemo(() => {
     if (branchFilter === 'all') return 'All branches';
+    if (branchFilter === '__unassigned__') return 'Unassigned (Legacy)';
     return branches.find((b) => b.id === branchFilter)?.name || branchFilter;
   }, [branchFilter, branches]);
 

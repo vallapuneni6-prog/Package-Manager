@@ -41,6 +41,12 @@ interface OwnerDashboardViewProps {
   owners?: OwnerAccount[];
   branches: SalonBranch[];
   canCrud?: boolean;
+  branchFilter?: string;
+  onBranchFilterChange?: (branchId: string) => void;
+  selectedMonth?: string;
+  onSelectedMonthChange?: (month: string) => void;
+  selectedYear?: string;
+  onSelectedYearChange?: (year: string) => void;
   onOpenHistory: (soldPackage: SoldPackage) => void;
   onImportPackages: (items: ImportedPackageInput[], branchId: string) => Promise<void>;
   onUpdatePackage: (
@@ -75,16 +81,28 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   owners = [],
   branches,
   canCrud = false,
+  branchFilter: controlledBranchFilter,
+  onBranchFilterChange,
+  selectedMonth: controlledSelectedMonth,
+  onSelectedMonthChange,
+  selectedYear: controlledSelectedYear,
+  onSelectedYearChange,
   onOpenHistory,
   onImportPackages,
   onUpdatePackage,
   onDeletePackage,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<PackageStatusFilter>('active');
-  const [selectedMonth, setSelectedMonth] = useState<string>('all');
-  const [selectedYear, setSelectedYear] = useState<string>('all');
+  const [localSelectedMonth, setLocalSelectedMonth] = useState<string>('all');
+  const [localSelectedYear, setLocalSelectedYear] = useState<string>('all');
+  const branchFilter = controlledBranchFilter ?? localBranchFilter;
+  const setBranchFilter = onBranchFilterChange ?? setLocalBranchFilter;
+  const selectedMonth = controlledSelectedMonth ?? localSelectedMonth;
+  const setSelectedMonth = onSelectedMonthChange ?? setLocalSelectedMonth;
+  const selectedYear = controlledSelectedYear ?? localSelectedYear;
+  const setSelectedYear = onSelectedYearChange ?? setLocalSelectedYear;
   const [sortOrder, setSortOrder] = useState<DateSortOrder>('newest');
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);

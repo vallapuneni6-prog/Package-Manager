@@ -29,6 +29,8 @@ interface CustomerPerformanceViewProps {
   branches: SalonBranch[];
   managers: ManagerAccount[];
   owners?: OwnerAccount[];
+  branchFilter?: string;
+  onBranchFilterChange?: (branchId: string) => void;
   servicesCacheRef?: React.MutableRefObject<Map<string, CachedPackageServicesEntry>>;
 }
 
@@ -127,13 +129,17 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
   branches,
   managers,
   owners = [],
+  branchFilter: controlledBranchFilter,
+  onBranchFilterChange,
   servicesCacheRef,
 }) => {
   const fallbackCacheRef = useRef<Map<string, CachedPackageServicesEntry>>(new Map());
   const cacheMapRef = servicesCacheRef ?? fallbackCacheRef;
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
+  const branchFilter = controlledBranchFilter ?? localBranchFilter;
+  const setBranchFilter = onBranchFilterChange ?? setLocalBranchFilter;
   const [segmentFilter, setSegmentFilter] = useState<SegmentFilter>('all');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [sortOption, setSortOption] = useState<SortOption>('most-visits');

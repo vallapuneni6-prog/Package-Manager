@@ -116,6 +116,9 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<Error | null>(null);
   const [isOwnerMobileSummaryOpen, setIsOwnerMobileSummaryOpen] = useState(false);
+  const [ownerBranchFilter, setOwnerBranchFilter] = useState<string>('all');
+  const [ownerSelectedMonth, setOwnerSelectedMonth] = useState<string>('all');
+  const [ownerSelectedYear, setOwnerSelectedYear] = useState<string>('all');
   const packageServicesCacheRef = useRef<Map<string, CachedPackageServicesEntry>>(
     new Map()
   );
@@ -283,35 +286,79 @@ export default function App() {
     };
   }, [isAuthorized, isOwnerUser, isSuperOwner, managerBranchScope]);
 
+  const ownerActiveBranchLabel = useMemo(() => {
+    if (ownerBranchFilter === 'all') return 'All Branches';
+    if (ownerBranchFilter === '__unassigned__') return 'Unassigned (Legacy)';
+    return db.branches.find((b) => b.id === ownerBranchFilter)?.name || ownerBranchFilter;
+  }, [ownerBranchFilter, db.branches]);
+
   const ownerFooterStats = useMemo(() => {
     const todayYmd = getTodayDateInputValue();
-    const currentMonthPrefix = todayYmd.slice(0, 7);
+    const defaultYear = Number(todayYmd.slice(0, 4));
+    const defaultMonth = Number(todayYmd.slice(5, 7));
+    const isUsingDefaultCurrentMonth =
+      ownerSelectedMonth === 'all' && ownerSelectedYear === 'all';
     const now = new Date();
-    const monthLabel = now.toLocaleDateString('en-IN', {
+    const defaultMonthLabel = now.toLocaleDateString('en-IN', {
       month: 'long',
       year: 'numeric',
     });
 
+    const matchesBranch = (branchId?: string): boolean => {
+      if (ownerBranchFilter === 'all') return true;
+      if (ownerBranchFilter === '__unassigned__') return !branchId;
+      return branchId === ownerBranchFilter;
+    };
+
+    const matchesSelectedPeriod = (ymd: string | null): boolean => {
+      if (ownerSelectedMonth === 'all' && ownerSelectedYear === 'all') return true;
+      if (!ymd) return false;
+      if (ownerSelectedYear !== 'all' && Number(ymd.slice(0, 4)) !== Number(ownerSelectedYear)) {
+        return false;
+      }
+      if (ownerSelectedMonth !== 'all' && Number(ymd.slice(5, 7)) !== Number(ownerSelectedMonth)) {
+        return false;
+      }
+      return true;
+    };
+
+    const matchesRevenuePeriod = (ymd: string | null): boolean => {
+      if (!ymd) return false;
+      if (isUsingDefaultCurrentMonth) {
+        return (
+          Number(ymd.slice(0, 4)) === defaultYear &&
+          Number(ymd.slice(5, 7)) === defaultMonth
+        );
+      }
+      return matchesSelectedPeriod(ymd);
+    };
+
     let totalPackagesValue = 0;
     let pendingServicesValue = 0;
+    let totalSoldCount = 0;
     let activePackagesCount = 0;
     let closedPackagesCount = 0;
     let monthPackageRevenue = 0;
     let todayPackageRevenue = 0;
 
     for (const item of db.soldPackages) {
-      totalPackagesValue += item.packageValue;
-      const used = getSoldPackageServicesUsed(item);
-      const balance = item.serviceValue - used;
-      pendingServicesValue += Math.max(0, balance);
-      if (item.serviceValue > 0 && balance > 0) {
-        activePackagesCount += 1;
-      } else {
-        closedPackagesCount += 1;
+      if (!matchesBranch(item.branchId)) continue;
+      const assignedYmd = parseDateToYmd(item.assignedAt);
+
+      if (matchesSelectedPeriod(assignedYmd)) {
+        totalPackagesValue += item.packageValue;
+        totalSoldCount += 1;
+        const used = getSoldPackageServicesUsed(item);
+        const balance = item.serviceValue - used;
+        pendingServicesValue += Math.max(0, balance);
+        if (item.serviceValue > 0 && balance > 0) {
+          activePackagesCount += 1;
+        } else {
+          closedPackagesCount += 1;
+        }
       }
 
-      const assignedYmd = parseDateToYmd(item.assignedAt);
-      if (assignedYmd?.startsWith(currentMonthPrefix)) {
+      if (matchesRevenuePeriod(assignedYmd)) {
         monthPackageRevenue += item.packageValue;
       }
       if (assignedYmd === todayYmd) {
@@ -323,9 +370,10 @@ export default function App() {
     let todayRegularRevenue = 0;
 
     for (const inv of db.regularInvoices) {
+      if (!matchesBranch(inv.branchId)) continue;
       const amt = Number.isFinite(inv.serviceValue) ? inv.serviceValue : 0;
       const invYmd = parseDateToYmd(inv.date || inv.createdAt);
-      if (invYmd?.startsWith(currentMonthPrefix)) {
+      if (matchesRevenuePeriod(invYmd)) {
         monthRegularRevenue += amt;
       }
       if (invYmd === todayYmd) {
@@ -333,12 +381,24 @@ export default function App() {
       }
     }
 
+    const monthName =
+      ownerSelectedMonth !== 'all'
+        ? new Date(2000, Number(ownerSelectedMonth) - 1, 1).toLocaleDateString('en-IN', {
+            month: 'long',
+          })
+        : '';
+    const periodLabel = isUsingDefaultCurrentMonth
+      ? defaultMonthLabel
+      : monthName && ownerSelectedYear !== 'all'
+      ? `${monthName} ${ownerSelectedYear}`
+      : monthName || ownerSelectedYear;
+
     return {
       todayLabel: formatDateShort(`${todayYmd}T12:00:00`),
-      monthLabel,
+      monthLabel: periodLabel,
       totalPackagesValue,
       pendingServicesValue,
-      totalSoldCount: db.soldPackages.length,
+      totalSoldCount,
       activePackagesCount,
       closedPackagesCount,
       monthPackageRevenue,
@@ -348,10 +408,19 @@ export default function App() {
       todayRegularRevenue,
       todayTotalRevenue: todayPackageRevenue + todayRegularRevenue,
     };
-  }, [db.soldPackages, db.regularInvoices]);
+  }, [
+    db.soldPackages,
+    db.regularInvoices,
+    ownerBranchFilter,
+    ownerSelectedMonth,
+    ownerSelectedYear,
+  ]);
 
   const handleLogout = async () => {
     setSelectedHistoryPackage(null);
+    setOwnerBranchFilter('all');
+    setOwnerSelectedMonth('all');
+    setOwnerSelectedYear('all');
     if (USE_LOCAL_MOCK_DATA) {
       await signOutLocalDemo();
       return;
@@ -906,6 +975,8 @@ export default function App() {
               managers={db.managers}
               owners={db.owners}
               canCrud={canCrud}
+              branchFilter={ownerBranchFilter}
+              onBranchFilterChange={setOwnerBranchFilter}
               onUpdateRegularInvoice={handleOwnerUpdateRegularInvoice}
               onDeleteRegularInvoice={handleOwnerDeleteRegularInvoice}
             />
@@ -916,6 +987,8 @@ export default function App() {
               branches={db.branches}
               managers={db.managers}
               owners={db.owners}
+              branchFilter={ownerBranchFilter}
+              onBranchFilterChange={setOwnerBranchFilter}
               servicesCacheRef={packageServicesCacheRef}
             />
           ) : activeTab === 'branches' ? (
@@ -948,6 +1021,12 @@ export default function App() {
               owners={db.owners}
               branches={db.branches}
               canCrud={canCrud}
+              branchFilter={ownerBranchFilter}
+              onBranchFilterChange={setOwnerBranchFilter}
+              selectedMonth={ownerSelectedMonth}
+              onSelectedMonthChange={setOwnerSelectedMonth}
+              selectedYear={ownerSelectedYear}
+              onSelectedYearChange={setOwnerSelectedYear}
               onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
               onImportPackages={handleImportPackages}
               onUpdatePackage={handleOwnerUpdatePackage}
@@ -1034,7 +1113,7 @@ export default function App() {
                   id="mobile-owner-summary-title"
                   className="font-display text-base font-semibold text-slate-900"
                 >
-                  Summary · All Branches
+                  Summary · {ownerActiveBranchLabel}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {ownerFooterStats.monthLabel} · Today: {ownerFooterStats.todayLabel}
