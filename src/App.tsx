@@ -32,6 +32,7 @@ import {
   subscribeLocalAuth,
 } from './data/localMockStore';
 import {
+  applyInvoiceRenumberPlanInFirestore,
   assignLegacyRecordsToBranchInFirestore,
   BranchRef,
   createBranchInFirestore,
@@ -48,6 +49,7 @@ import {
   quickAssignPackageInFirestore,
   resolveStaffAccess,
   StaffAccessResolution,
+  subscribeBranchById,
   subscribeBranches,
   subscribeCustomers,
   subscribeManagers,
@@ -69,6 +71,7 @@ import {
   getSoldPackageServicesUsed,
   getTodayDateInputValue,
   ImportedPackageInput,
+  InvoiceRenumberPlanItem,
   parseDateToYmd,
 } from './data/salonStore';
 import {
@@ -124,6 +127,7 @@ export default function App() {
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
+  const [liveManagerBranch, setLiveManagerBranch] = useState<SalonBranch | null>(null);
   const packageServicesCacheRef = useRef<Map<string, CachedPackageServicesEntry>>(
     new Map()
   );
@@ -158,6 +162,7 @@ export default function App() {
         setAuthReady(true);
         if (!localUser) {
           setStaffAccess(null);
+          setLiveManagerBranch(null);
           setDb(EMPTY_DB);
           setAuthError('');
           setIsResolvingAccess(false);
@@ -170,6 +175,7 @@ export default function App() {
       setAuthReady(true);
       if (!user) {
         setStaffAccess(null);
+        setLiveManagerBranch(null);
         setDb(EMPTY_DB);
         setAuthError('');
         setIsResolvingAccess(false);
@@ -289,6 +295,20 @@ export default function App() {
         )
       : () => {};
 
+    const unsubManagerBranch = managerBranchScope
+      ? subscribeBranchById(
+          managerBranchScope,
+          (branch) => {
+            setLiveManagerBranch(branch);
+          },
+          () => {
+            // Keep login-resolved branch fallback if live branch doc is temporarily unavailable
+          }
+        )
+      : () => {
+          setLiveManagerBranch(null);
+        };
+
     return () => {
       unsubSold();
       unsubRegular();
@@ -297,6 +317,7 @@ export default function App() {
       unsubBranches();
       unsubMgr();
       unsubOwn();
+      unsubManagerBranch();
     };
   }, [isAuthorized, isOwnerUser, isSuperOwner, managerBranchScope]);
 
@@ -553,6 +574,8 @@ export default function App() {
     return { id: DEFAULT_BRANCH_ID, name: DEFAULT_BRANCH_NAME, code: 'SLN' };
   };
 
+  const activeManagerBranchDetails = liveManagerBranch ?? staffAccess?.branchDetails ?? null;
+
   const handleQuickAssignPackage = async (payload: {
     customerMobileNo: string;
     customerName: string;
@@ -562,12 +585,12 @@ export default function App() {
     date: string;
   }) => {
     const managerBranch: BranchRef = {
-      id: staffAccess?.branchId || DEFAULT_BRANCH_ID,
-      name: staffAccess?.branchName || DEFAULT_BRANCH_NAME,
-      code: staffAccess?.branchDetails?.code || 'SLN',
-      address: staffAccess?.branchDetails?.address,
-      phone: staffAccess?.branchDetails?.phone,
-      gstin: staffAccess?.branchDetails?.gstin,
+      id: activeManagerBranchDetails?.id || staffAccess?.branchId || DEFAULT_BRANCH_ID,
+      name: activeManagerBranchDetails?.name || staffAccess?.branchName || DEFAULT_BRANCH_NAME,
+      code: activeManagerBranchDetails?.code || '',
+      address: activeManagerBranchDetails?.address,
+      phone: activeManagerBranchDetails?.phone,
+      gstin: activeManagerBranchDetails?.gstin,
     };
     return quickAssignPackageInFirestore(db.soldPackages, {
       ...payload,
@@ -584,12 +607,12 @@ export default function App() {
     date: string;
   }) => {
     const managerBranch: BranchRef = {
-      id: staffAccess?.branchId || DEFAULT_BRANCH_ID,
-      name: staffAccess?.branchName || DEFAULT_BRANCH_NAME,
-      code: staffAccess?.branchDetails?.code || 'SLN',
-      address: staffAccess?.branchDetails?.address,
-      phone: staffAccess?.branchDetails?.phone,
-      gstin: staffAccess?.branchDetails?.gstin,
+      id: activeManagerBranchDetails?.id || staffAccess?.branchId || DEFAULT_BRANCH_ID,
+      name: activeManagerBranchDetails?.name || staffAccess?.branchName || DEFAULT_BRANCH_NAME,
+      code: activeManagerBranchDetails?.code || '',
+      address: activeManagerBranchDetails?.address,
+      phone: activeManagerBranchDetails?.phone,
+      gstin: activeManagerBranchDetails?.gstin,
     };
     return createRegularInvoiceInFirestore(db.soldPackages, db.regularInvoices, {
       ...payload,
@@ -604,12 +627,12 @@ export default function App() {
     date: string
   ) => {
     const managerBranch: BranchRef = {
-      id: staffAccess?.branchId || DEFAULT_BRANCH_ID,
-      name: staffAccess?.branchName || DEFAULT_BRANCH_NAME,
-      code: staffAccess?.branchDetails?.code || 'SLN',
-      address: staffAccess?.branchDetails?.address,
-      phone: staffAccess?.branchDetails?.phone,
-      gstin: staffAccess?.branchDetails?.gstin,
+      id: activeManagerBranchDetails?.id || staffAccess?.branchId || DEFAULT_BRANCH_ID,
+      name: activeManagerBranchDetails?.name || staffAccess?.branchName || DEFAULT_BRANCH_NAME,
+      code: activeManagerBranchDetails?.code || '',
+      address: activeManagerBranchDetails?.address,
+      phone: activeManagerBranchDetails?.phone,
+      gstin: activeManagerBranchDetails?.gstin,
     };
     return updateSoldPackageServiceInFirestore(
       soldPackageId,
@@ -670,6 +693,14 @@ export default function App() {
     );
     setToastMessage(
       `Assigned ${result.updatedPackages} packages, ${result.updatedCustomers} customers, and ${result.updatedManagers} managers to ${targetBranch.name}.`
+    );
+  };
+
+  const handleFixInvoiceNumbers = async (items: InvoiceRenumberPlanItem[]) => {
+    assertCanCrud();
+    const result = await applyInvoiceRenumberPlanInFirestore(items, actorDisplayName);
+    setToastMessage(
+      `Updated ${result.updatedPackages} package and ${result.updatedRegular} regular bill invoice numbers.`
     );
   };
 
@@ -822,15 +853,15 @@ export default function App() {
     username: resolvedSessionUsername,
     email: firebaseUser.email ?? '',
     name: actorDisplayName,
-    branchId: staffAccess.branchId || DEFAULT_BRANCH_ID,
+    branchId: activeManagerBranchDetails?.id || staffAccess.branchId || DEFAULT_BRANCH_ID,
     branch: staffAccess.isOwner
       ? `All Branches (${db.branches.length})`
-      : staffAccess.branchName || DEFAULT_BRANCH_NAME,
-    branchCode: staffAccess.branchDetails?.code,
-    branchAddress: staffAccess.branchDetails?.address,
-    branchPhone: staffAccess.branchDetails?.phone,
-    branchGstin: staffAccess.branchDetails?.gstin,
-    branchLogoDataUrl: staffAccess.branchDetails?.logoDataUrl,
+      : activeManagerBranchDetails?.name || staffAccess.branchName || DEFAULT_BRANCH_NAME,
+    branchCode: activeManagerBranchDetails?.code,
+    branchAddress: activeManagerBranchDetails?.address,
+    branchPhone: activeManagerBranchDetails?.phone,
+    branchGstin: activeManagerBranchDetails?.gstin,
+    branchLogoDataUrl: activeManagerBranchDetails?.logoDataUrl,
     role: staffAccess.isOwner ? 'owner' : 'manager',
     isOwnerAccount: staffAccess.isOwner,
     canCrud,
@@ -1097,6 +1128,7 @@ export default function App() {
               branches={db.branches}
               managers={db.managers}
               soldPackages={db.soldPackages}
+              regularInvoices={db.regularInvoices}
               customers={db.customers}
               canCrud={isOwnerUser}
               canAssignLegacy={canCrud}
@@ -1104,6 +1136,7 @@ export default function App() {
               onUpdateBranch={handleUpdateBranch}
               onDeleteBranch={handleDeleteBranch}
               onAssignLegacyRecords={handleAssignLegacyRecords}
+              onFixInvoiceNumbers={handleFixInvoiceNumbers}
             />
           ) : activeTab === 'managers' ? (
             <ManagersView

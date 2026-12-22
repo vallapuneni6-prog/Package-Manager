@@ -119,6 +119,7 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
       if (srv.invoice) {
         map.set(srv.id, {
           ...srv.invoice,
+          receiptNo: soldPackage.receiptNo || srv.invoice.receiptNo,
           branchLogoDataUrl: branchDetails?.logoDataUrl,
           recordedBy: recordedBy !== '—' ? recordedBy : undefined,
         });

@@ -18,8 +18,10 @@ import {
   formatPackagePayGetLabel,
   getNextReceiptNo,
   ImportedPackageInput,
+  InvoiceRenumberPlanItem,
   makeBranchCustomerId,
   makeBranchId,
+  normalizeBranchCode,
   normalizeMobile,
   parseDateToYmd,
   sumServicesTotal,
@@ -419,6 +421,21 @@ export function subscribeBranches(onData: (items: SalonBranch[]) => void): () =>
   };
 }
 
+export function subscribeBranchById(
+  branchId: string,
+  onData: (branch: SalonBranch | null) => void
+): () => void {
+  const emit = () => {
+    const match = readState().branches.find((b) => b.id === branchId) || null;
+    onData(match);
+  };
+  listeners.add(emit);
+  emit();
+  return () => {
+    listeners.delete(emit);
+  };
+}
+
 export function subscribeSoldPackages(
   onData: (items: SoldPackage[]) => void,
   _onError?: (err: Error) => void,
@@ -729,7 +746,7 @@ export async function quickAssignPackageInFirestore(
   const actorName = getCurrentActorName(payload.actorName);
   const branchId = payload.branch?.id || DEFAULT_BRANCH_ID;
   const branchName = payload.branch?.name || DEFAULT_BRANCH_NAME;
-  const branchCode = payload.branch?.code || 'SLN';
+  const branchCode = normalizeBranchCode(payload.branch?.code) || 'SLN';
   const normalizedMobile = normalizeMobile(payload.customerMobileNo);
   const customerId = makeBranchCustomerId(branchId, normalizedMobile);
   const cleanName = payload.customerName.trim() || 'Customer';
@@ -1237,6 +1254,61 @@ export async function assignLegacyRecordsToBranchInFirestore(
   return { updatedPackages, updatedCustomers, updatedManagers };
 }
 
+export async function applyInvoiceRenumberPlanInFirestore(
+  items: InvoiceRenumberPlanItem[],
+  actorNameInput?: string
+): Promise<{ updatedPackages: number; updatedRegular: number }> {
+  assertCrudOwner();
+  const state = readState();
+  const uid = getCurrentUid();
+  const actorName = getCurrentActorName(actorNameInput);
+  const nowIso = new Date().toISOString();
+
+  const pkgMap = new Map<string, string>();
+  const regMap = new Map<string, string>();
+  for (const item of items) {
+    if (item.kind === 'package') pkgMap.set(item.id, item.newReceiptNo);
+    else regMap.set(item.id, item.newReceiptNo);
+  }
+
+  let updatedPackages = 0;
+  let updatedRegular = 0;
+
+  const nextSold = state.soldPackages.map((sp) => {
+    const nextNo = pkgMap.get(sp.id);
+    if (!nextNo) return sp;
+    updatedPackages += 1;
+    return {
+      ...sp,
+      receiptNo: nextNo,
+      updatedBy: uid,
+      updatedByName: actorName,
+      updatedAt: nowIso,
+    };
+  });
+
+  const nextRegular = (state.regularInvoices || []).map((ri) => {
+    const nextNo = regMap.get(ri.id);
+    if (!nextNo) return ri;
+    updatedRegular += 1;
+    return {
+      ...ri,
+      receiptNo: nextNo,
+      updatedBy: uid,
+      updatedByName: actorName,
+      updatedAt: nowIso,
+    };
+  });
+
+  persistState({
+    ...state,
+    soldPackages: nextSold,
+    regularInvoices: nextRegular,
+  });
+  notifyData();
+  return { updatedPackages, updatedRegular };
+}
+
 export async function deleteSoldPackageInFirestore(
   soldPackageId: string
 ): Promise<void> {
@@ -1286,7 +1358,7 @@ export async function createRegularInvoiceInFirestore(
   const actorName = getCurrentActorName(payload.actorName);
   const branchId = payload.branch?.id || DEFAULT_BRANCH_ID;
   const branchName = payload.branch?.name || DEFAULT_BRANCH_NAME;
-  const branchCode = payload.branch?.code || 'SLN';
+  const branchCode = normalizeBranchCode(payload.branch?.code) || 'SLN';
   const normalizedMobile = normalizeMobile(payload.customerMobileNo);
   const cleanName = payload.customerName.trim() || 'Customer';
   const customerId = makeBranchCustomerId(branchId, normalizedMobile);

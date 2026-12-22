@@ -1,4 +1,4 @@
-import { RegularInvoice, SoldPackage, SoldServiceItem } from '../types/salon';
+import { RegularInvoice, SalonBranch, SoldPackage, SoldServiceItem } from '../types/salon';
 
 export const DEFAULT_BRANCH_ID = 'madinaguda';
 export const DEFAULT_BRANCH_NAME = 'Main Salon Branch';
@@ -149,11 +149,15 @@ export function getSoldPackageServicesUsed(pkg: SoldPackage): number {
   return sumServicesTotal(pkg.services);
 }
 
+export function normalizeBranchCode(prefix?: string): string {
+  return (prefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+}
+
 export function getNextReceiptNo(
   existingRecords: { receiptNo: string }[],
   prefix = 'SLN'
 ): string {
-  const cleanPrefix = (prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'SLN').slice(0, 8);
+  const cleanPrefix = normalizeBranchCode(prefix) || 'SLN';
   const pattern = new RegExp(`^${cleanPrefix}-(\\d+)$`, 'i');
   let maxNum = 1000;
   for (const rec of existingRecords) {
@@ -282,4 +286,116 @@ export function compareRegularInvoicesNewestFirst(
   if (updA !== updB) return updB - updA;
 
   return (b.id || '').localeCompare(a.id || '');
+}
+
+export interface InvoiceRenumberPlanItem {
+  id: string;
+  kind: 'package' | 'regular';
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  customerName: string;
+  customerMobileNo: string;
+  dateYmd: string;
+  oldReceiptNo: string;
+  newReceiptNo: string;
+  sortTimeMs: number;
+}
+
+export function computeInvoiceRenumberPlan(
+  branches: SalonBranch[],
+  soldPackages: SoldPackage[],
+  regularInvoices: RegularInvoice[]
+): {
+  items: InvoiceRenumberPlanItem[];
+  missingCodeBranches: SalonBranch[];
+} {
+  const missingCodeBranches: SalonBranch[] = [];
+  const items: InvoiceRenumberPlanItem[] = [];
+
+  for (const branch of branches) {
+    const code = normalizeBranchCode(branch.code);
+    if (!code) {
+      missingCodeBranches.push(branch);
+      continue;
+    }
+
+    const pattern = new RegExp(`^${code}-(\\d+)$`, 'i');
+    const branchPackages = soldPackages.filter(
+      (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branch.id
+    );
+    const branchRegulars = regularInvoices.filter(
+      (ri) => (ri.branchId || DEFAULT_BRANCH_ID) === branch.id
+    );
+
+    let maxNum = 1000;
+    const mismatched: {
+      id: string;
+      kind: 'package' | 'regular';
+      customerName: string;
+      customerMobileNo: string;
+      dateYmd: string;
+      oldReceiptNo: string;
+      sortTimeMs: number;
+    }[] = [];
+
+    for (const sp of branchPackages) {
+      const rno = (sp.receiptNo || '').trim();
+      const match = pattern.exec(rno);
+      if (match) {
+        const n = Number(match[1]);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      } else {
+        mismatched.push({
+          id: sp.id,
+          kind: 'package',
+          customerName: sp.customerName,
+          customerMobileNo: sp.customerMobileNo,
+          dateYmd: parseDateToYmd(sp.assignedAt) || '',
+          oldReceiptNo: rno || '—',
+          sortTimeMs: getSoldPackageSortTimestampMs(sp),
+        });
+      }
+    }
+
+    for (const ri of branchRegulars) {
+      const rno = (ri.receiptNo || '').trim();
+      const match = pattern.exec(rno);
+      if (match) {
+        const n = Number(match[1]);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      } else {
+        mismatched.push({
+          id: ri.id,
+          kind: 'regular',
+          customerName: ri.customerName,
+          customerMobileNo: ri.customerMobileNo,
+          dateYmd: parseDateToYmd(ri.date || ri.createdAt) || '',
+          oldReceiptNo: rno || '—',
+          sortTimeMs: new Date(ri.createdAt).getTime() || extractIdTimestampMs(ri.id),
+        });
+      }
+    }
+
+    mismatched.sort((a, b) => {
+      if (a.dateYmd !== b.dateYmd) return a.dateYmd.localeCompare(b.dateYmd);
+      if (a.sortTimeMs !== b.sortTimeMs) return a.sortTimeMs - b.sortTimeMs;
+      const idMsDiff = extractIdTimestampMs(a.id) - extractIdTimestampMs(b.id);
+      if (idMsDiff !== 0) return idMsDiff;
+      return a.id.localeCompare(b.id);
+    });
+
+    for (const entry of mismatched) {
+      maxNum += 1;
+      items.push({
+        ...entry,
+        branchId: branch.id,
+        branchName: branch.name,
+        branchCode: code,
+        newReceiptNo: `${code}-${maxNum}`,
+      });
+    }
+  }
+
+  return { items, missingCodeBranches };
 }

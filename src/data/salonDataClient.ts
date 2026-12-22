@@ -25,6 +25,10 @@ export const subscribeBranches = USE_LOCAL_MOCK_DATA
   ? localStore.subscribeBranches
   : firestoreStore.subscribeBranches;
 
+export const subscribeBranchById = USE_LOCAL_MOCK_DATA
+  ? localStore.subscribeBranchById
+  : firestoreStore.subscribeBranchById;
+
 export const subscribeSoldPackages = USE_LOCAL_MOCK_DATA
   ? localStore.subscribeSoldPackages
   : firestoreStore.subscribeSoldPackages;
@@ -100,6 +104,10 @@ export const updateSoldPackageByOwnerInFirestore = USE_LOCAL_MOCK_DATA
 export const assignLegacyRecordsToBranchInFirestore = USE_LOCAL_MOCK_DATA
   ? localStore.assignLegacyRecordsToBranchInFirestore
   : firestoreStore.assignLegacyRecordsToBranchInFirestore;
+
+export const applyInvoiceRenumberPlanInFirestore = USE_LOCAL_MOCK_DATA
+  ? localStore.applyInvoiceRenumberPlanInFirestore
+  : firestoreStore.applyInvoiceRenumberPlanInFirestore;
 
 export const deleteSoldPackageInFirestore = USE_LOCAL_MOCK_DATA
   ? localStore.deleteSoldPackageInFirestore

@@ -53,8 +53,10 @@ import {
   formatPackagePayGetLabel,
   getNextReceiptNo,
   ImportedPackageInput,
+  InvoiceRenumberPlanItem,
   makeBranchCustomerId,
   makeBranchId,
+  normalizeBranchCode,
   normalizeMobile,
   parseDateToYmd,
   sumServicesTotal,
@@ -289,6 +291,88 @@ export function subscribeBranches(
       }
     }
   );
+}
+
+export function subscribeBranchById(
+  branchId: string,
+  onData: (branch: SalonBranch | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = `branches/${branchId}`;
+  return onSnapshot(
+    doc(db, 'branches', branchId),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null);
+        return;
+      }
+      onData({
+        ...(snapshot.data() as SalonBranch),
+        id: snapshot.id,
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (err) {
+        if (onError && err instanceof Error) {
+          onError(err);
+        } else {
+          throw err;
+        }
+      }
+    }
+  );
+}
+
+async function resolveLiveBranchForBilling(
+  branchId: string,
+  fallback?: BranchRef
+): Promise<{
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  branchAddress: string;
+  branchPhone: string;
+  branchGstin: string;
+}> {
+  const resolvedId = (branchId.trim() || DEFAULT_BRANCH_ID).slice(0, 120);
+  let branchName = (fallback?.name?.trim() || DEFAULT_BRANCH_NAME).slice(0, 120);
+  let branchCode = normalizeBranchCode(fallback?.code);
+  let branchAddress = (fallback?.address?.trim() || '').slice(0, 300);
+  let branchPhone = (fallback?.phone?.trim() || '').slice(0, 20);
+  let branchGstin = (fallback?.gstin?.trim().toUpperCase() || '').slice(0, 30);
+
+  let branchDocExists = false;
+  try {
+    const snap = await getDoc(doc(db, 'branches', resolvedId));
+    if (snap.exists()) {
+      branchDocExists = true;
+      const live = snap.data() as SalonBranch;
+      if (live.name?.trim()) branchName = live.name.trim().slice(0, 120);
+      branchCode = normalizeBranchCode(live.code);
+      branchAddress = (live.address?.trim() || branchAddress).slice(0, 300);
+      branchPhone = (live.phone?.trim() || branchPhone).slice(0, 20);
+      branchGstin = (live.gstin?.trim().toUpperCase() || branchGstin).slice(0, 30);
+    }
+  } catch {
+    // Fall back to already-synced session/props branch details if offline
+  }
+
+  if (branchDocExists && !branchCode) {
+    throw new Error(
+      `Receipt code is not set for ${branchName}. Ask the owner to set the Receipt Code in Branches before generating invoices.`
+    );
+  }
+
+  return {
+    branchId: resolvedId,
+    branchName,
+    branchCode: branchCode || 'SLN',
+    branchAddress,
+    branchPhone,
+    branchGstin,
+  };
 }
 
 export function subscribeSoldPackages(
@@ -768,9 +852,11 @@ export async function quickAssignPackageInFirestore(
     throw new Error('Authentication required.');
   }
 
-  const branchId = (payload.branch?.id?.trim() || DEFAULT_BRANCH_ID).slice(0, 120);
-  const branchName = (payload.branch?.name?.trim() || DEFAULT_BRANCH_NAME).slice(0, 120);
-  const branchCode = payload.branch?.code?.trim() || 'SLN';
+  const liveBranch = await resolveLiveBranchForBilling(
+    payload.branch?.id || DEFAULT_BRANCH_ID,
+    payload.branch
+  );
+  const { branchId, branchName, branchCode } = liveBranch;
 
   const actorName = resolveActorName(payload.actorName);
   const normalizedMobile = normalizeMobile(payload.customerMobileNo);
@@ -875,9 +961,9 @@ export async function quickAssignPackageInFirestore(
       actionType: 'assigned' as const,
       branchId,
       branchName,
-      branchAddress: (payload.branch?.address?.trim() || '').slice(0, 300),
-      branchPhone: (payload.branch?.phone?.trim() || '').slice(0, 20),
-      branchGstin: (payload.branch?.gstin?.trim().toUpperCase() || '').slice(0, 30),
+      branchAddress: liveBranch.branchAddress,
+      branchPhone: liveBranch.branchPhone,
+      branchGstin: liveBranch.branchGstin,
       savedAt: nowIso,
     };
     batch.set(srvRef, {
@@ -1271,7 +1357,9 @@ export async function importSoldPackagesInFirestore(
       const branchKnownSold = allKnownSold.filter(
         (sp) => (sp.branchId || DEFAULT_BRANCH_ID) === branch.id
       );
-      const receiptNo = cleanReceipt || getNextReceiptNo(branchKnownSold, branch.code || 'SLN');
+      const receiptNo =
+        cleanReceipt ||
+        getNextReceiptNo(branchKnownSold, normalizeBranchCode(branch.code) || 'SLN');
 
       if (existingSold) {
         for (const oldSrv of existingServicesDocs) {
@@ -1720,6 +1808,63 @@ export async function assignLegacyRecordsToBranchInFirestore(
   }
 }
 
+export async function applyInvoiceRenumberPlanInFirestore(
+  items: InvoiceRenumberPlanItem[],
+  actorNameInput?: string
+): Promise<{ updatedPackages: number; updatedRegular: number }> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Authentication required.');
+  }
+  if (items.length === 0) {
+    return { updatedPackages: 0, updatedRegular: 0 };
+  }
+
+  const actorName = resolveActorName(actorNameInput);
+  const nowIso = new Date().toISOString();
+
+  let batch: WriteBatch = writeBatch(db);
+  let opCount = 0;
+  let accessCount = 0;
+  let updatedPackages = 0;
+  let updatedRegular = 0;
+
+  const commit = async () => {
+    if (opCount > 0) {
+      await batch.commit();
+      batch = writeBatch(db);
+      opCount = 0;
+      accessCount = 0;
+    }
+  };
+
+  try {
+    for (const item of items) {
+      // soldPackages updates consume 2 existsAfter calls; regularInvoices consume 1
+      const ruleAccessCost = item.kind === 'package' ? 2 : 1;
+      if (opCount + 1 > MAX_BATCH_OPS || accessCount + ruleAccessCost > MAX_BATCH_ACCESS_CALLS) {
+        await commit();
+      }
+      const colName = item.kind === 'package' ? 'soldPackages' : 'regularInvoices';
+      batch.update(doc(db, colName, item.id), {
+        receiptNo: item.newReceiptNo.slice(0, 40),
+        updatedBy: uid,
+        updatedByName: actorName,
+        updatedAt: nowIso,
+      });
+      opCount += 1;
+      accessCount += ruleAccessCost;
+      if (item.kind === 'package') updatedPackages += 1;
+      else updatedRegular += 1;
+    }
+
+    await commit();
+    return { updatedPackages, updatedRegular };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'soldPackages');
+  }
+}
+
 export async function deleteSoldPackageInFirestore(
   soldPackageId: string
 ): Promise<void> {
@@ -1821,9 +1966,11 @@ export async function createRegularInvoiceInFirestore(
     throw new Error('Authentication required.');
   }
 
-  const branchId = (payload.branch?.id?.trim() || DEFAULT_BRANCH_ID).slice(0, 120);
-  const branchName = (payload.branch?.name?.trim() || DEFAULT_BRANCH_NAME).slice(0, 120);
-  const branchCode = payload.branch?.code?.trim() || 'SLN';
+  const liveBranch = await resolveLiveBranchForBilling(
+    payload.branch?.id || DEFAULT_BRANCH_ID,
+    payload.branch
+  );
+  const { branchId, branchName, branchCode } = liveBranch;
 
   const actorName = resolveActorName(payload.actorName);
   const normalizedMobile = normalizeMobile(payload.customerMobileNo);

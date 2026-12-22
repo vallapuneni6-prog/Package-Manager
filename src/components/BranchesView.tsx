@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, Image as ImageIcon, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import {
+  computeInvoiceRenumberPlan,
   DEFAULT_BRANCH_ID,
   DEFAULT_BRANCH_NAME,
   formatCurrency,
+  formatDateShort,
   getSoldPackageServicesUsed,
+  InvoiceRenumberPlanItem,
   makeBranchId,
+  normalizeBranchCode,
 } from '../data/salonStore';
 import {
   Customer,
   ManagerAccount,
+  RegularInvoice,
   SalonBranch,
   SoldPackage,
 } from '../types/salon';
@@ -19,6 +24,7 @@ interface BranchesViewProps {
   branches: SalonBranch[];
   managers: ManagerAccount[];
   soldPackages: SoldPackage[];
+  regularInvoices?: RegularInvoice[];
   customers: Customer[];
   canCrud?: boolean;
   canAssignLegacy?: boolean;
@@ -48,12 +54,14 @@ interface BranchesViewProps {
     name: string;
     code?: string;
   }) => Promise<void>;
+  onFixInvoiceNumbers?: (items: InvoiceRenumberPlanItem[]) => Promise<void>;
 }
 
 export const BranchesView: React.FC<BranchesViewProps> = ({
   branches,
   managers,
   soldPackages,
+  regularInvoices = [],
   customers,
   canCrud = false,
   canAssignLegacy = false,
@@ -61,6 +69,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
   onUpdateBranch,
   onDeleteBranch,
   onAssignLegacyRecords,
+  onFixInvoiceNumbers,
 }) => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingBranch, setEditingBranch] = useState<SalonBranch | null>(null);
@@ -83,6 +92,10 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
   const [legacyTargetId, setLegacyTargetId] = useState<string>(DEFAULT_BRANCH_ID);
   const [isAssigningLegacy, setIsAssigningLegacy] = useState(false);
   const [legacyError, setLegacyError] = useState('');
+
+  const [isRenumberModalOpen, setIsRenumberModalOpen] = useState(false);
+  const [isRenumbering, setIsRenumbering] = useState(false);
+  const [renumberError, setRenumberError] = useState('');
 
   useEffect(() => {
     if (!isFormOpen) {
@@ -126,6 +139,11 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
       total: packages + custs + mgrs,
     };
   }, [soldPackages, customers, managers]);
+
+  const renumberPlan = useMemo(
+    () => computeInvoiceRenumberPlan(branches, soldPackages, regularInvoices),
+    [branches, soldPackages, regularInvoices]
+  );
 
   const branchStatsMap = useMemo(() => {
     const map = new Map<
@@ -251,7 +269,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
       if (editingBranch) {
         await onUpdateBranch(editingBranch.id, {
           name: cleanName,
-          code: code.trim(),
+          code: normalizeBranchCode(code),
           phone: phone.trim(),
           gstin: gstin.trim(),
           address: address.trim(),
@@ -261,7 +279,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
         await onCreateBranch({
           id: derivedId,
           name: cleanName,
-          code: code.trim(),
+          code: normalizeBranchCode(code),
           phone: phone.trim(),
           gstin: gstin.trim(),
           address: address.trim(),
@@ -421,6 +439,48 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                 : 'Create Madinaguda & Assign'}
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Missing Branch Receipt Code Warning */}
+      {canCrud && renumberPlan.missingCodeBranches.length > 0 && (
+        <div className="p-4 sm:p-5 bg-amber-50 border border-amber-200 rounded-xl space-y-1">
+          <h3 className="text-sm font-semibold text-amber-950">
+            Receipt code missing for{' '}
+            {renumberPlan.missingCodeBranches.length === 1
+              ? renumberPlan.missingCodeBranches[0].name
+              : `${renumberPlan.missingCodeBranches.length} branches`}
+          </h3>
+          <p className="text-xs text-amber-900">
+            Set a Receipt Code (for example <span className="font-mono font-semibold">MDN</span>) via{' '}
+            <strong>Edit</strong> on{' '}
+            {renumberPlan.missingCodeBranches.map((b) => b.name).join(', ')} so all new invoices use your predefined salon code.
+          </p>
+        </div>
+      )}
+
+      {/* One-click Fix Mismatched Invoice Numbers Banner */}
+      {canAssignLegacy && onFixInvoiceNumbers && renumberPlan.items.length > 0 && (
+        <div className="p-4 sm:p-5 bg-amber-50 border border-amber-200 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-amber-950">
+              {renumberPlan.items.length}{' '}
+              {renumberPlan.items.length === 1 ? 'invoice uses' : 'invoices use'} a different code
+            </h3>
+            <p className="text-xs text-amber-900">
+              Found existing packages or regular bills that don&apos;t match their branch&apos;s predefined receipt code (for example <span className="font-mono font-semibold">SLN-####</span>). Preview and renumber them sequentially in chronological order.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setRenumberError('');
+              setIsRenumberModalOpen(true);
+            }}
+            className="px-4 py-2 text-xs font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start lg:self-auto"
+          >
+            Review &amp; Fix Invoice Numbers
+          </button>
         </div>
       )}
 
@@ -866,6 +926,129 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                   {isDeleting ? 'Deleting...' : 'Delete Branch'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fix Invoice Numbers Preview Modal */}
+      {isRenumberModalOpen && onFixInvoiceNumbers && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="renumber-modal-title"
+        >
+          <div className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
+              <div>
+                <h2
+                  id="renumber-modal-title"
+                  className="font-display text-lg font-semibold text-slate-900"
+                >
+                  Fix Invoice Numbers
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Updates {renumberPlan.items.length}{' '}
+                  {renumberPlan.items.length === 1 ? 'record' : 'records'} chronologically (oldest to newest) using each branch&apos;s predefined receipt code.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isRenumbering}
+                onClick={() => setIsRenumberModalOpen(false)}
+                aria-label="Close modal"
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              {renumberError && (
+                <div
+                  role="alert"
+                  className="m-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700"
+                >
+                  {renumberError}
+                </div>
+              )}
+
+              <table className="w-full text-left border-collapse text-sm">
+                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                  <tr>
+                    <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-4">Customer</th>
+                    <th className="py-2.5 px-4">Type</th>
+                    <th className="py-2.5 px-4">Current</th>
+                    <th className="py-2.5 px-4">New</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {renumberPlan.items.map((item) => (
+                    <tr key={`${item.kind}_${item.id}`} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                        {item.dateYmd ? formatDateShort(`${item.dateYmd}T12:00:00`) : '—'}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span className="font-medium text-slate-900 block text-xs">
+                          {item.customerName}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {item.customerMobileNo}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
+                        {item.kind === 'package' ? 'Package' : 'Regular'}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-500 whitespace-nowrap line-through">
+                        {item.oldReceiptNo}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-xs font-semibold text-naturals-700 whitespace-nowrap">
+                        {item.newReceiptNo}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                disabled={isRenumbering}
+                onClick={() => setIsRenumberModalOpen(false)}
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isRenumbering || renumberPlan.items.length === 0}
+                onClick={async () => {
+                  setIsRenumbering(true);
+                  setRenumberError('');
+                  try {
+                    await onFixInvoiceNumbers(renumberPlan.items);
+                    setIsRenumberModalOpen(false);
+                  } catch (err) {
+                    setRenumberError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Unable to update invoice numbers.'
+                    );
+                  } finally {
+                    setIsRenumbering(false);
+                  }
+                }}
+                className="px-5 py-2 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+              >
+                {isRenumbering
+                  ? 'Updating...'
+                  : `Update ${renumberPlan.items.length} ${
+                      renumberPlan.items.length === 1 ? 'Invoice' : 'Invoices'
+                    }`}
+              </button>
             </div>
           </div>
         </div>
