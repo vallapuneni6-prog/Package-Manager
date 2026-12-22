@@ -7,7 +7,6 @@ import {
   MessageCircle,
   Package,
   ReceiptText,
-  Scissors,
   Search,
   UserPlus,
   X,
@@ -617,8 +616,12 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       <div>
         <div className="px-5 h-16 flex items-center justify-between border-b border-naturals-900">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-naturals-700 text-white shrink-0">
-              <Scissors className="w-4 h-4" aria-hidden="true" />
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden bg-[#0c1a2e] shrink-0">
+              <img
+                src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+                alt="Salon Package Manager"
+                className="w-full h-full object-cover scale-[1.16]"
+              />
             </span>
             <span className="font-display text-sm font-semibold text-white tracking-tight leading-tight">
               Salon Package Manager
@@ -686,8 +689,12 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         <header className="lg:hidden sticky top-0 z-30 bg-naturals-950 text-white shadow-sm print:hidden">
           <div className="px-4 h-12 flex items-center justify-between gap-3 border-b border-naturals-900">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-naturals-700 text-white shrink-0">
-                <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md overflow-hidden bg-[#0c1a2e] shrink-0">
+                <img
+                  src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+                  alt="Salon Package Manager"
+                  className="w-full h-full object-cover scale-[1.16]"
+                />
               </span>
               <div className="min-w-0">
                 <p className="font-display text-sm font-semibold leading-tight truncate">
