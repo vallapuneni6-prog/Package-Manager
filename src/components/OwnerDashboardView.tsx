@@ -102,7 +102,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<PackageStatusFilter>('active');
+  const [statusFilter, setStatusFilter] = useState<PackageStatusFilter>('all');
   const [localSelectedMonth, setLocalSelectedMonth] = useState<string>('all');
   const [localSelectedYear, setLocalSelectedYear] = useState<string>('all');
   const [localMobilePeriodFilter, setLocalMobilePeriodFilter] = useState<'today' | 'month'>(
@@ -171,16 +171,13 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     });
   }, [currentMonthPrefix]);
 
-  const mobileActiveCounts = useMemo(() => {
+  const mobilePeriodCounts = useMemo(() => {
     let todayCount = 0;
     let monthCount = 0;
     let monthValueTotal = 0;
     let todayValueTotal = 0;
 
     for (const item of branchScopedPackages) {
-      const used = getSoldPackageServicesUsed(item);
-      const isActive = item.serviceValue > 0 && item.serviceValue - used > 0;
-      if (!isActive) continue;
       const ymd = parseDateToYmd(item.assignedAt);
       if (ymd && ymd.startsWith(currentMonthPrefix)) {
         monthCount += 1;
@@ -371,7 +368,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   }, [periodScopedPackages]);
 
   const effectiveStatusFilter: PackageStatusFilter = isMobileViewport
-    ? 'active'
+    ? 'all'
     : statusFilter;
 
   const statusScopedPackages = useMemo(() => {
@@ -568,8 +565,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
           >
             {(
               [
-                { id: 'today', label: `Today (${mobileActiveCounts.todayCount})` },
-                { id: 'month', label: `This Month (${mobileActiveCounts.monthCount})` },
+                { id: 'today', label: `Today (${mobilePeriodCounts.todayCount})` },
+                { id: 'month', label: `This Month (${mobilePeriodCounts.monthCount})` },
               ] as const
             ).map((opt) => {
               const isSelected = mobilePeriodFilter === opt.id;
@@ -647,10 +644,10 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            {/* Mobile title (Active Packages + Today / Month) */}
+            {/* Mobile title (All Packages + Today / Month) */}
             <div className="lg:hidden">
               <h2 className="font-display text-sm font-semibold text-slate-900">
-                Active Packages ·{' '}
+                All Packages ·{' '}
                 {mobilePeriodFilter === 'today'
                   ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
                   : currentMonthLabel}
@@ -660,8 +657,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
                 {filteredAndSortedPackages.length === 1 ? 'package' : 'packages'} ·{' '}
                 {formatCurrency(
                   mobilePeriodFilter === 'today'
-                    ? mobileActiveCounts.todayValueTotal
-                    : mobileActiveCounts.monthValueTotal
+                    ? mobilePeriodCounts.todayValueTotal
+                    : mobilePeriodCounts.monthValueTotal
                 )}{' '}
                 received
               </p>
@@ -680,7 +677,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
               </span>
             </div>
 
-            {/* Segmented Status Switcher (Desktop only; mobile shows Active only) */}
+            {/* Segmented Status Switcher (Desktop only; mobile shows All) */}
             <div
               role="group"
               aria-label="Filter packages by status"
@@ -688,9 +685,9 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             >
               {(
                 [
+                  { id: 'all', label: `All (${periodScopedPackages.length})` },
                   { id: 'active', label: `Active (${stats.activePackagesCount})` },
                   { id: 'closed', label: `Closed (${stats.closedPackagesCount})` },
-                  { id: 'all', label: `All (${periodScopedPackages.length})` },
                 ] as const
               ).map((tab) => {
                 const isSelected = statusFilter === tab.id;
@@ -744,15 +741,15 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             <p className="text-sm font-medium text-slate-900">
               {isMobileViewport
                 ? mobilePeriodFilter === 'today'
-                  ? 'No active packages assigned today yet'
-                  : `No active packages for ${currentMonthLabel} yet`
+                  ? 'No packages assigned today yet'
+                  : `No packages for ${currentMonthLabel} yet`
                 : 'No packages found'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
               {isMobileViewport
                 ? mobilePeriodFilter === 'today'
-                  ? 'Active packages assigned today will appear here.'
-                  : 'Active packages assigned in the current month will appear here.'
+                  ? 'Packages assigned today will appear here.'
+                  : 'Packages assigned in the current month will appear here.'
                 : statusScopedPackages.length === 0
                 ? statusFilter === 'active'
                   ? 'Packages generated by managers while assigning at the desk will appear here.'
@@ -761,13 +758,13 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
             </p>
             {isMobileViewport &&
               mobilePeriodFilter === 'today' &&
-              mobileActiveCounts.monthCount > 0 && (
+              mobilePeriodCounts.monthCount > 0 && (
                 <button
                   type="button"
                   onClick={() => setMobilePeriodFilter('month')}
                   className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
                 >
-                  View This Month ({mobileActiveCounts.monthCount})
+                  View This Month ({mobilePeriodCounts.monthCount})
                 </button>
               )}
             {!isMobileViewport && hasActiveFilters && (

@@ -360,16 +360,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     const matches = db.soldPackages.filter(
       (sp) => sp.customerMobileNo === searchedMobile
     );
-    return [...matches].sort((a, b) => {
-      const aActive =
-        a.serviceValue > 0 && a.serviceValue - getSoldPackageServicesUsed(a) > 0;
-      const bActive =
-        b.serviceValue > 0 && b.serviceValue - getSoldPackageServicesUsed(b) > 0;
-      if (aActive !== bActive) {
-        return aActive ? -1 : 1;
-      }
-      return compareSoldPackagesNewestFirst(a, b);
-    });
+    return [...matches].sort(compareSoldPackagesNewestFirst);
   }, [db.soldPackages, searchedMobile]);
 
   useEffect(() => {
