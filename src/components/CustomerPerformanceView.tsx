@@ -151,6 +151,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
     month: MonthBucket;
     summary: MonthCellSummary;
   } | null>(null);
+  const [mobileDetailRow, setMobileDetailRow] = useState<CustomerPerfRow | null>(null);
 
   const months = useMemo(() => buildLastSixMonths(), []);
   const monthKeySet = useMemo(() => new Set(months.map((m) => m.key)), [months]);
@@ -981,8 +982,43 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <>
+            {/* Mobile Compact Table: Customer Name + Clickable Mobile No */}
+            <div className="lg:hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                    <th className="py-2.5 px-4">Customer Name</th>
+                    <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                      Mobile No
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {filteredAndSortedRows.map((row) => (
+                    <tr key={row.customerKey} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        {row.customerName}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setMobileDetailRow(row)}
+                          aria-label={`View performance details for ${row.customerName} (${row.customerMobileNo})`}
+                          className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
+                        >
+                          {row.customerMobileNo}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Desktop Full Matrix Table */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                   <th className="py-3 px-2.5 text-center border-r border-slate-200 w-11 whitespace-nowrap sticky left-0 z-10 bg-slate-50">
@@ -1226,14 +1262,15 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
       </div>
 
       {/* Month Cell Visit Details Modal */}
       {selectedCell && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="perf-detail-title"
@@ -1344,6 +1381,155 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Customer Performance Details Popup */}
+      {mobileDetailRow && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="perf-mobile-detail-title"
+          onClick={() => setMobileDetailRow(null)}
+        >
+          <div
+            className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2
+                  id="perf-mobile-detail-title"
+                  className="font-display text-base font-semibold text-slate-900 truncate"
+                >
+                  {mobileDetailRow.customerName}
+                </h2>
+                <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
+                  {mobileDetailRow.customerMobileNo}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDetailRow(null)}
+                aria-label="Close customer details"
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-sm max-h-[75vh] overflow-y-auto">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="text-[11px] font-medium text-slate-500 block">
+                    Customer Type
+                  </span>
+                  <span
+                    className={`text-xs font-semibold ${
+                      mobileDetailRow.customerType === 'both'
+                        ? 'text-naturals-800'
+                        : mobileDetailRow.customerType === 'package'
+                        ? 'text-emerald-700'
+                        : 'text-sky-700'
+                    }`}
+                  >
+                    {getSegmentLabel(mobileDetailRow.customerType)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] font-medium text-slate-500 block">
+                    Total Visits (6M)
+                  </span>
+                  <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
+                    {mobileDetailRow.totalServiceVisitDays6M}
+                  </span>
+                </div>
+                {mobileDetailRow.activePackageCount > 0 && (
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Pending Balance
+                    </span>
+                    <span className="font-mono text-sm font-semibold tabular-nums text-naturals-700">
+                      {formatCurrency(mobileDetailRow.totalPendingBalance)}
+                      {mobileDetailRow.activePackageCount > 1
+                        ? ` (${mobileDetailRow.activePackageCount})`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+                {mobileDetailRow.regularSpend6M > 0 && (
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      6M Regular Spend
+                    </span>
+                    <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
+                      {formatCurrency(mobileDetailRow.regularSpend6M)}
+                    </span>
+                  </div>
+                )}
+                {mobileDetailRow.branchNames.length > 0 && (
+                  <div className="col-span-2">
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Branch
+                    </span>
+                    <span className="text-xs text-slate-800">
+                      {mobileDetailRow.branchNames.join(', ')}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-200">
+                <span className="text-xs font-semibold text-slate-700 block mb-2">
+                  6-Month Visits (tap a month for details)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {months.map((m) => {
+                    const cell = mobileDetailRow.months[m.key];
+                    const a = cell.assignedDates.length;
+                    const s = cell.serviceDates.length;
+                    const r = cell.regularDates.length;
+                    const hasAny = a > 0 || s > 0 || r > 0;
+                    return (
+                      <button
+                        key={m.key}
+                        type="button"
+                        disabled={!hasAny}
+                        onClick={() => {
+                          if (!hasAny) return;
+                          setSelectedCell({
+                            row: mobileDetailRow,
+                            month: m,
+                            summary: cell,
+                          });
+                        }}
+                        className={`p-2 rounded-lg border text-center transition-colors ${
+                          hasAny
+                            ? 'bg-slate-50 border-slate-300 cursor-pointer active:bg-slate-100'
+                            : 'bg-white border-slate-200 opacity-50 cursor-default'
+                        }`}
+                      >
+                        <span className="block text-[11px] font-medium text-slate-700">
+                          {m.shortLabel}
+                          {hasMultipleYears ? ` '${String(m.year).slice(-2)}` : ''}
+                        </span>
+                        {hasAny ? (
+                          <div className="mt-1 flex items-center justify-center gap-1 flex-wrap text-[10px] font-mono font-bold">
+                            {a > 0 && <span className="text-red-700">{a}P</span>}
+                            {s > 0 && <span className="text-emerald-700">{s}V</span>}
+                            {r > 0 && <span className="text-sky-700">{r}R</span>}
+                          </div>
+                        ) : (
+                          <span className="mt-1 block text-[10px] text-slate-400">—</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         </div>

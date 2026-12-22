@@ -4,6 +4,7 @@ import {
   DEFAULT_BRANCH_ID,
   formatCurrency,
   formatDateShort,
+  getTodayDateInputValue,
   normalizeMobile,
   parseDateToYmd,
   resolveStaffTag,
@@ -29,6 +30,9 @@ interface OwnerRegularBillsViewProps {
   canCrud: boolean;
   branchFilter?: string;
   onBranchFilterChange?: (branchId: string) => void;
+  mobilePeriodFilter?: 'today' | 'month';
+  onMobilePeriodFilterChange?: (period: 'today' | 'month') => void;
+  isMobileViewport?: boolean;
   onUpdateRegularInvoice: (
     invoiceId: string,
     input: OwnerUpdateRegularInvoiceInput
@@ -70,13 +74,22 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
   canCrud,
   branchFilter: controlledBranchFilter,
   onBranchFilterChange,
+  mobilePeriodFilter: controlledMobilePeriodFilter,
+  onMobilePeriodFilterChange,
+  isMobileViewport = false,
   onUpdateRegularInvoice,
   onDeleteRegularInvoice,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
+  const [localMobilePeriodFilter, setLocalMobilePeriodFilter] = useState<'today' | 'month'>(
+    'today'
+  );
   const branchFilter = controlledBranchFilter ?? localBranchFilter;
   const setBranchFilter = onBranchFilterChange ?? setLocalBranchFilter;
+  const mobilePeriodFilter = controlledMobilePeriodFilter ?? localMobilePeriodFilter;
+  const setMobilePeriodFilter =
+    onMobilePeriodFilterChange ?? setLocalMobilePeriodFilter;
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [sortOption, setSortOption] = useState<SortOption>('newest');
@@ -96,6 +109,9 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const [deletingBill, setDeletingBill] = useState<RegularInvoice | null>(null);
+  const [mobileDetailInvoice, setMobileDetailInvoice] = useState<RegularInvoice | null>(
+    null
+  );
   const [isDeleting, setIsDeleting] = useState(false);
 
   const availableYears = useMemo(() => {
@@ -108,19 +124,54 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
     return Array.from(years).sort((a, b) => b.localeCompare(a));
   }, [regularInvoices]);
 
+  const todayYmd = getTodayDateInputValue();
+  const currentMonthPrefix = todayYmd.slice(0, 7);
+  const currentMonthLabel = useMemo(() => {
+    const [yr, mo] = currentMonthPrefix.split('-').map(Number);
+    if (!yr || !mo) return 'Current Month';
+    return new Date(yr, mo - 1, 1).toLocaleDateString('en-IN', {
+      month: 'long',
+      year: 'numeric',
+    });
+  }, [currentMonthPrefix]);
+
+  const branchScopedInvoices = useMemo(
+    () =>
+      regularInvoices.filter((inv) => {
+        if (branchFilter === 'all') return true;
+        if (branchFilter === '__unassigned__') return !inv.branchId;
+        return (inv.branchId || DEFAULT_BRANCH_ID) === branchFilter;
+      }),
+    [regularInvoices, branchFilter]
+  );
+
+  const mobileCounts = useMemo(() => {
+    let todayCount = 0;
+    let monthCount = 0;
+    for (const inv of branchScopedInvoices) {
+      const ymd = parseDateToYmd(inv.date || inv.createdAt) || '';
+      if (ymd.startsWith(currentMonthPrefix)) {
+        monthCount += 1;
+        if (ymd === todayYmd) todayCount += 1;
+      }
+    }
+    return { todayCount, monthCount };
+  }, [branchScopedInvoices, todayYmd, currentMonthPrefix]);
+
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = regularInvoices.filter((inv) => {
-      if (branchFilter !== 'all') {
-        if (branchFilter === '__unassigned__') {
-          if (inv.branchId) return false;
-        } else if ((inv.branchId || DEFAULT_BRANCH_ID) !== branchFilter) {
+    const list = branchScopedInvoices.filter((inv) => {
+      const ymd = parseDateToYmd(inv.date || inv.createdAt) || '';
+      if (isMobileViewport) {
+        if (mobilePeriodFilter === 'today') {
+          if (ymd !== todayYmd) return false;
+        } else if (!ymd.startsWith(currentMonthPrefix)) {
           return false;
         }
+      } else {
+        if (selectedYear !== 'all' && ymd.slice(0, 4) !== selectedYear) return false;
+        if (selectedMonth !== 'all' && ymd.slice(5, 7) !== selectedMonth) return false;
       }
-      const ymd = parseDateToYmd(inv.date || inv.createdAt) || '';
-      if (selectedYear !== 'all' && ymd.slice(0, 4) !== selectedYear) return false;
-      if (selectedMonth !== 'all' && ymd.slice(5, 7) !== selectedMonth) return false;
       if (!q) return true;
       return (
         inv.customerName.toLowerCase().includes(q) ||
@@ -130,24 +181,35 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
       );
     });
 
+    const effectiveSort: SortOption = isMobileViewport ? 'newest' : sortOption;
     return [...list].sort((a, b) => {
-      if (sortOption === 'oldest') {
+      if (effectiveSort === 'oldest') {
         return (a.date || a.createdAt).localeCompare(b.date || b.createdAt);
       }
-      if (sortOption === 'amount-desc') {
+      if (effectiveSort === 'amount-desc') {
         return (Number(b.serviceValue) || 0) - (Number(a.serviceValue) || 0);
       }
-      if (sortOption === 'amount-asc') {
+      if (effectiveSort === 'amount-asc') {
         return (Number(a.serviceValue) || 0) - (Number(b.serviceValue) || 0);
       }
-      if (sortOption === 'name-asc') {
+      if (effectiveSort === 'name-asc') {
         return a.customerName.localeCompare(b.customerName);
       }
       const cmp = (b.date || '').localeCompare(a.date || '');
       if (cmp !== 0) return cmp;
       return (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0);
     });
-  }, [regularInvoices, branchFilter, selectedYear, selectedMonth, searchQuery, sortOption]);
+  }, [
+    branchScopedInvoices,
+    isMobileViewport,
+    mobilePeriodFilter,
+    todayYmd,
+    currentMonthPrefix,
+    selectedYear,
+    selectedMonth,
+    searchQuery,
+    sortOption,
+  ]);
 
   const totalRevenue = useMemo(
     () => filteredInvoices.reduce((acc, inv) => acc + (Number(inv.serviceValue) || 0), 0),
@@ -303,8 +365,8 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* KPI Summary Strip */}
-      <section aria-label="Regular service bills summary">
+      {/* KPI Summary Strip (desktop only; mobile uses pinned footer bar) */}
+      <section aria-label="Regular service bills summary" className="hidden lg:block">
         <div className="grid grid-cols-1 sm:grid-cols-3 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
           <div className="p-5 flex flex-col justify-between gap-1.5">
             <span className="text-xs font-medium text-slate-500">
@@ -367,7 +429,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
               value={branchFilter}
               onChange={(e) => setBranchFilter(e.target.value)}
               aria-label="Filter by branch"
-              className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              className="flex-1 sm:flex-none min-w-0 px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
             >
               <option value="all">All Branches</option>
               {branches.map((b) => (
@@ -378,11 +440,42 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
             </select>
           )}
 
+          {/* Mobile Today / This Month Toggle */}
+          <div
+            role="group"
+            aria-label="Filter regular bills list period"
+            className="lg:hidden inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs shrink-0"
+          >
+            {(
+              [
+                { id: 'today', label: `Today (${mobileCounts.todayCount})` },
+                { id: 'month', label: `This Month (${mobileCounts.monthCount})` },
+              ] as const
+            ).map((opt) => {
+              const isSelected = mobilePeriodFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMobilePeriodFilter(opt.id)}
+                  aria-pressed={isSelected}
+                  className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                    isSelected
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
             aria-label="Filter by month"
-            className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+            className="hidden lg:block px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Months</option>
             {MONTH_OPTIONS.map((m) => (
@@ -396,7 +489,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
             value={selectedYear}
             onChange={(e) => setSelectedYear(e.target.value)}
             aria-label="Filter by year"
-            className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+            className="hidden lg:block px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Years</option>
             {availableYears.map((yr) => (
@@ -410,7 +503,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
             value={sortOption}
             onChange={(e) => setSortOption(e.target.value as SortOption)}
             aria-label="Sort regular bills"
-            className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+            className="hidden lg:block px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="newest">Newest First</option>
             <option value="oldest">Oldest First</option>
@@ -428,7 +521,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                 setSelectedMonth('all');
                 setSelectedYear('all');
               }}
-              className="px-3 py-2 text-xs font-medium text-naturals-700 hover:text-naturals-800 hover:bg-naturals-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden lg:inline-flex px-3 py-2 text-xs font-medium text-naturals-700 hover:text-naturals-800 hover:bg-naturals-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Reset
             </button>
@@ -439,7 +532,23 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
       {/* Regular Bills Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm">
+          {/* Mobile Header */}
+          <div className="lg:hidden">
+            <h2 className="font-display text-sm font-semibold text-slate-900">
+              Regular Bills ·{' '}
+              {mobilePeriodFilter === 'today'
+                ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
+                : currentMonthLabel}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              {filteredInvoices.length}{' '}
+              {filteredInvoices.length === 1 ? 'bill' : 'bills'} ·{' '}
+              {formatCurrency(totalRevenue)} total
+            </p>
+          </div>
+
+          {/* Desktop Header */}
+          <div className="hidden lg:flex items-center gap-2 text-sm">
             <h2 className="font-display font-semibold text-slate-900">
               Regular Service Bills
             </h2>
@@ -455,7 +564,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
             type="button"
             onClick={handleExportCsv}
             disabled={filteredInvoices.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
             Export CSV
@@ -465,17 +574,71 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
         {filteredInvoices.length === 0 ? (
           <div className="py-16 px-6 text-center">
             <p className="text-sm font-medium text-slate-900">
-              No regular service bills found
+              {isMobileViewport
+                ? mobilePeriodFilter === 'today'
+                  ? 'No regular bills created today yet'
+                  : `No regular bills for ${currentMonthLabel} yet`
+                : 'No regular service bills found'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              {regularInvoices.length === 0
+              {isMobileViewport
+                ? mobilePeriodFilter === 'today'
+                  ? 'Regular service bills created today will appear here.'
+                  : 'Regular service bills created this month will appear here.'
+                : regularInvoices.length === 0
                 ? 'Regular bills created by salon managers will appear here separately from package records.'
                 : 'No regular bills match your current search or filter settings.'}
             </p>
+            {isMobileViewport &&
+              mobilePeriodFilter === 'today' &&
+              mobileCounts.monthCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMobilePeriodFilter('month')}
+                  className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  View This Month ({mobileCounts.monthCount})
+                </button>
+              )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <>
+            {/* Mobile Compact Table: Customer Name + Clickable Mobile No */}
+            <div className="lg:hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                    <th className="py-2.5 px-4">Customer Name</th>
+                    <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                      Mobile No
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {filteredInvoices.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-50/90 transition-colors">
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        {inv.customerName}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setMobileDetailInvoice(inv)}
+                          aria-label={`View bill details for ${inv.customerName} (${inv.customerMobileNo})`}
+                          className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
+                        >
+                          {inv.customerMobileNo}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Desktop Full Table */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
                   <th className="py-3 px-5 whitespace-nowrap">Date</th>
@@ -555,7 +718,8 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
       </div>
 
@@ -798,6 +962,131 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Mobile Regular Bill Details Popup */}
+      {mobileDetailInvoice && (() => {
+        const inv = mobileDetailInvoice;
+        const staffTag = resolveStaffTag(inv.createdByName, inv.createdBy, managers, owners);
+        return (
+          <div
+            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="owner-mobile-reg-detail-title"
+            onClick={() => setMobileDetailInvoice(null)}
+          >
+            <div
+              className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2
+                    id="owner-mobile-reg-detail-title"
+                    className="font-display text-base font-semibold text-slate-900 truncate"
+                  >
+                    {inv.customerName}
+                  </h2>
+                  <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
+                    {inv.customerMobileNo}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileDetailInvoice(null)}
+                  aria-label="Close bill details"
+                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Date
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-slate-900">
+                      {formatDateShort(`${inv.date}T12:00:00`)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Bill No
+                    </span>
+                    <span className="font-mono text-xs font-medium text-slate-900">
+                      {inv.receiptNo}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Branch
+                    </span>
+                    <span className="text-xs text-slate-800">
+                      {inv.branchName || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Recorded By
+                    </span>
+                    <span className="text-xs text-slate-800">{staffTag}</span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Service Value (incl. GST)
+                    </span>
+                    <span className="font-mono text-lg font-semibold tabular-nums text-slate-900">
+                      {formatCurrency(inv.serviceValue)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDetailInvoice(null);
+                      openReceiptPreview(inv);
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
+                  >
+                    <ReceiptText className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                    Invoice
+                  </button>
+                  {canCrud && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileDetailInvoice(null);
+                          openEditModal(inv);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileDetailInvoice(null);
+                          setDeletingBill(inv);
+                        }}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Delete
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

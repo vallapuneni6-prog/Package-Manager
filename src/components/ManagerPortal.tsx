@@ -135,6 +135,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     'dashboard'
   );
   const [isTodaySummaryOpen, setIsTodaySummaryOpen] = useState(false);
+  const [packagesPeriodFilter, setPackagesPeriodFilter] = useState<'today' | 'month'>(
+    'today'
+  );
 
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [isRegularBillModalOpen, setIsRegularBillModalOpen] = useState(false);
@@ -142,6 +145,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     (ThermalInvoiceData & { savedAt?: string; recordedBy?: string }) | null
   >(null);
   const [historyPackage, setHistoryPackage] = useState<SoldPackage | null>(null);
+  const [mobileDetailPackage, setMobileDetailPackage] = useState<SoldPackage | null>(null);
+  const [mobileDetailRegularBill, setMobileDetailRegularBill] =
+    useState<RegularInvoice | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [todayYmd, setTodayYmd] = useState<string>(() => getTodayDateInputValue());
   const [hydratedServices, setHydratedServices] = useState<
@@ -159,15 +165,23 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     return () => window.removeEventListener('focus', syncToday);
   }, []);
 
+  const currentMonthPrefix = todayYmd.slice(0, 7);
+  const shouldHydrateMonth =
+    activeTab !== 'dashboard' && packagesPeriodFilter === 'month';
+
   useEffect(() => {
     const toFetch = db.soldPackages.filter((pkg) => {
       if (pkg.services.length > 0) return false;
       if (pkg.servicesCount <= 0 && pkg.servicesUsedTotal <= 0) return false;
-      const assignedToday = parseDateToYmd(pkg.assignedAt) === todayYmd;
-      const updatedToday = pkg.updatedAt
-        ? parseDateToYmd(pkg.updatedAt) === todayYmd
-        : false;
-      if (!assignedToday && !updatedToday) return false;
+      const assignedYmd = parseDateToYmd(pkg.assignedAt);
+      const updatedYmd = pkg.updatedAt ? parseDateToYmd(pkg.updatedAt) : null;
+      const assignedInRange = shouldHydrateMonth
+        ? Boolean(assignedYmd && assignedYmd.startsWith(currentMonthPrefix))
+        : assignedYmd === todayYmd;
+      const updatedInRange = shouldHydrateMonth
+        ? Boolean(updatedYmd && updatedYmd.startsWith(currentMonthPrefix))
+        : updatedYmd === todayYmd;
+      if (!assignedInRange && !updatedInRange) return false;
       const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
       if (hydratedSigsRef.current[pkg.id] === sig) return false;
       if (inFlightSigsRef.current[pkg.id] === sig) return false;
@@ -197,10 +211,10 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           if (inFlightSigsRef.current[pkg.id] === sig) {
             delete inFlightSigsRef.current[pkg.id];
           }
-          console.error('Failed to load today service items for package:', pkg.id, err);
+          console.error('Failed to load service items for package:', pkg.id, err);
         });
     });
-  }, [db.soldPackages, todayYmd]);
+  }, [db.soldPackages, todayYmd, currentMonthPrefix, shouldHydrateMonth]);
 
   const todayStats = useMemo(() => {
     let totalPackageValueToday = 0;
@@ -258,6 +272,80 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       totalSaleToday: totalPackageValueToday + regularBillsToday,
     };
   }, [db.soldPackages, db.regularInvoices, todayYmd, hydratedServices]);
+
+  const monthStats = useMemo(() => {
+    let totalPackageValue = 0;
+    let newPackagesCount = 0;
+    let totalServiceValue = 0;
+    let serviceEntriesCount = 0;
+
+    for (const pkg of db.soldPackages) {
+      const assignedYmd = parseDateToYmd(pkg.assignedAt);
+      const assignedThisMonth = Boolean(
+        assignedYmd && assignedYmd.startsWith(currentMonthPrefix)
+      );
+      if (assignedThisMonth) {
+        totalPackageValue += Number(pkg.packageValue) || 0;
+        newPackagesCount += 1;
+      }
+
+      const items =
+        pkg.services.length > 0
+          ? pkg.services
+          : hydratedServices[pkg.id]?.items ?? [];
+
+      if (items.length > 0) {
+        for (const srv of items) {
+          const srvDate = parseDateToYmd(srv.date || srv.createdAt || pkg.assignedAt);
+          if (srvDate && srvDate.startsWith(currentMonthPrefix)) {
+            const amount = Number(srv.priceInclGst) || 0;
+            if (amount > 0) {
+              totalServiceValue += amount;
+              serviceEntriesCount += 1;
+            }
+          }
+        }
+      } else if (assignedThisMonth && Number(pkg.servicesUsedTotal) > 0) {
+        totalServiceValue += Number(pkg.servicesUsedTotal) || 0;
+        serviceEntriesCount += Math.max(1, Number(pkg.servicesCount) || 1);
+      }
+    }
+
+    let regularBillsTotal = 0;
+    let regularBillsCount = 0;
+    for (const inv of db.regularInvoices) {
+      const invDate = parseDateToYmd(inv.date || inv.createdAt);
+      if (invDate && invDate.startsWith(currentMonthPrefix)) {
+        regularBillsTotal += Number(inv.serviceValue) || 0;
+        regularBillsCount += 1;
+      }
+    }
+
+    return {
+      totalPackageValue,
+      newPackagesCount,
+      totalServiceValue,
+      serviceEntriesCount,
+      regularBillsTotal,
+      regularBillsCount,
+      totalSale: totalPackageValue + regularBillsTotal,
+    };
+  }, [db.soldPackages, db.regularInvoices, currentMonthPrefix, hydratedServices]);
+
+  const isFooterMonthView =
+    activeTab !== 'dashboard' && packagesPeriodFilter === 'month';
+
+  const footerStats = isFooterMonthView
+    ? monthStats
+    : {
+        totalPackageValue: todayStats.totalPackageValueToday,
+        newPackagesCount: todayStats.newPackagesCount,
+        totalServiceValue: todayStats.totalServiceValueToday,
+        serviceEntriesCount: todayStats.serviceEntriesCount,
+        regularBillsTotal: todayStats.regularBillsToday,
+        regularBillsCount: todayStats.regularBillsCount,
+        totalSale: todayStats.totalSaleToday,
+      };
 
   useEffect(() => {
     if (!statusBanner) return;
@@ -553,7 +641,6 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   );
   const closedMatchesCount = matchingPackages.length - activeMatchesCount;
 
-  const currentMonthPrefix = todayYmd.slice(0, 7);
   const currentMonthLabel = useMemo(() => {
     const [yr, mo] = currentMonthPrefix.split('-').map(Number);
     if (!yr || !mo) return 'Current Month';
@@ -574,9 +661,20 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       });
   }, [db.soldPackages, currentMonthPrefix]);
 
-  const currentMonthPackageValueTotal = useMemo(
-    () => currentMonthPackages.reduce((acc, pkg) => acc + (Number(pkg.packageValue) || 0), 0),
-    [currentMonthPackages]
+  const todayPackages = useMemo(
+    () =>
+      currentMonthPackages.filter(
+        (pkg) => parseDateToYmd(pkg.assignedAt) === todayYmd
+      ),
+    [currentMonthPackages, todayYmd]
+  );
+
+  const visiblePackages =
+    packagesPeriodFilter === 'today' ? todayPackages : currentMonthPackages;
+
+  const visiblePackagesValueTotal = useMemo(
+    () => visiblePackages.reduce((acc, pkg) => acc + (Number(pkg.packageValue) || 0), 0),
+    [visiblePackages]
   );
 
   const currentMonthRegularBills = useMemo(() => {
@@ -592,13 +690,24 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       });
   }, [db.regularInvoices, currentMonthPrefix]);
 
-  const currentMonthRegularTotal = useMemo(
+  const todayRegularBills = useMemo(
     () =>
-      currentMonthRegularBills.reduce(
+      currentMonthRegularBills.filter(
+        (inv) => parseDateToYmd(inv.date || inv.createdAt) === todayYmd
+      ),
+    [currentMonthRegularBills, todayYmd]
+  );
+
+  const visibleRegularBills =
+    packagesPeriodFilter === 'today' ? todayRegularBills : currentMonthRegularBills;
+
+  const visibleRegularTotal = useMemo(
+    () =>
+      visibleRegularBills.reduce(
         (acc, inv) => acc + (Number(inv.serviceValue) || 0),
         0
       ),
-    [currentMonthRegularBills]
+    [visibleRegularBills]
   );
 
   const navItems: {
@@ -616,11 +725,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       <div>
         <div className="px-5 h-16 flex items-center justify-between border-b border-naturals-900">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden bg-[#0c1a2e] shrink-0">
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden bg-[#335c67] shrink-0">
               <img
-                src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+                src="/assets/aistudio/image_f62719ea_0c369de1.png"
                 alt="Salon Package Manager"
-                className="w-full h-full object-cover scale-[1.16]"
+                className="w-full h-full object-contain scale-[1.32]"
               />
             </span>
             <span className="font-display text-sm font-semibold text-white tracking-tight leading-tight">
@@ -643,8 +752,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 aria-current={isActive ? 'page' : undefined}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'bg-naturals-700 text-white'
-                    : 'text-naturals-200 hover:text-white hover:bg-naturals-900'
+                    ? 'bg-[#e09f3e] text-[#1f3940] font-semibold'
+                    : 'text-[#e8eff0] hover:text-white hover:bg-naturals-900'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -677,7 +786,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#f5f7fa] flex print:bg-white">
+    <div className="min-h-screen bg-[#f6f4ec] flex print:bg-white">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-60 shrink-0 border-r border-naturals-900 sticky top-0 h-screen print:hidden">
         {sidebarContent}
@@ -689,11 +798,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         <header className="lg:hidden sticky top-0 z-30 bg-naturals-950 text-white shadow-sm print:hidden">
           <div className="px-4 h-12 flex items-center justify-between gap-3 border-b border-naturals-900">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md overflow-hidden bg-[#0c1a2e] shrink-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md overflow-hidden bg-[#335c67] shrink-0">
                 <img
-                  src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+                  src="/assets/aistudio/image_f62719ea_0c369de1.png"
                   alt="Salon Package Manager"
-                  className="w-full h-full object-cover scale-[1.16]"
+                  className="w-full h-full object-contain scale-[1.32]"
                 />
               </span>
               <div className="min-w-0">
@@ -730,8 +839,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   aria-current={isActive ? 'page' : undefined}
                   className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
-                      ? 'border-naturals-700 text-naturals-700 bg-naturals-50/60'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                      ? 'border-[#e09f3e] text-[#335c67] bg-[#fff3b0]/45'
+                      : 'border-transparent text-[#5d6b70] hover:text-[#335c67]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -743,13 +852,13 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         </header>
 
         {/* Desktop Top Bar */}
-        <header className="hidden lg:flex h-16 bg-white border-b border-slate-200 px-8 items-center justify-between gap-4 sticky top-0 z-30 print:hidden">
+        <header className="hidden lg:flex h-16 bg-naturals-950 border-b border-naturals-900 px-8 items-center justify-between gap-4 sticky top-0 z-30 print:hidden">
           <div className="flex items-center gap-2 text-sm min-w-0">
-            <span className="text-slate-500 whitespace-nowrap">Manager Dashboard</span>
-            <span className="text-slate-300" aria-hidden="true">
+            <span className="text-naturals-200 whitespace-nowrap">Manager Dashboard</span>
+            <span className="text-naturals-400" aria-hidden="true">
               /
             </span>
-            <h1 className="font-display font-semibold text-slate-900 truncate">
+            <h1 className="font-display font-semibold text-white truncate">
               {activeTab === 'dashboard'
                 ? 'Dashboard'
                 : activeTab === 'packages'
@@ -759,7 +868,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs text-slate-500 whitespace-nowrap">
+            <span className="text-xs text-naturals-200 whitespace-nowrap">
               {session.branch}
             </span>
           </div>
@@ -774,31 +883,112 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-900">
-                    Packages · {currentMonthLabel}
+                    Packages ·{' '}
+                    {packagesPeriodFilter === 'today'
+                      ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
+                      : currentMonthLabel}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    Current month reference only · {currentMonthPackages.length}{' '}
-                    {currentMonthPackages.length === 1 ? 'package' : 'packages'} ·{' '}
-                    {formatCurrency(currentMonthPackageValueTotal)} received
+                    Read-only reference · {visiblePackages.length}{' '}
+                    {visiblePackages.length === 1 ? 'package' : 'packages'} ·{' '}
+                    {formatCurrency(visiblePackagesValueTotal)} received
                   </p>
                 </div>
-                <span className="text-[11px] font-medium text-slate-500">
-                  Read-only reference
-                </span>
+                <div
+                  role="group"
+                  aria-label="Filter packages list period"
+                  className="inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
+                >
+                  {(
+                    [
+                      { id: 'today', label: `Today (${todayPackages.length})` },
+                      {
+                        id: 'month',
+                        label: `This Month (${currentMonthPackages.length})`,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const isSelected = packagesPeriodFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPackagesPeriodFilter(opt.id)}
+                        aria-pressed={isSelected}
+                        className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                          isSelected
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {currentMonthPackages.length === 0 ? (
+              {visiblePackages.length === 0 ? (
                 <div className="py-16 px-6 text-center">
                   <p className="text-sm font-medium text-slate-900">
-                    No packages for {currentMonthLabel} yet
+                    {packagesPeriodFilter === 'today'
+                      ? 'No packages assigned today yet'
+                      : `No packages for ${currentMonthLabel} yet`}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Packages assigned in the current month will appear here for reference.
+                    {packagesPeriodFilter === 'today'
+                      ? 'Packages assigned today will appear here for reference.'
+                      : 'Packages assigned in the current month will appear here for reference.'}
                   </p>
+                  {packagesPeriodFilter === 'today' &&
+                    currentMonthPackages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPackagesPeriodFilter('month')}
+                        className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
+                      >
+                        View This Month ({currentMonthPackages.length})
+                      </button>
+                    )}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
+                <>
+                  {/* Mobile Compact Table: Customer Name + Clickable Mobile No */}
+                  <div className="lg:hidden">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
+                          <th className="py-2.5 px-4">Customer Name</th>
+                          <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                            Mobile No
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-sm">
+                        {visiblePackages.map((pkg) => (
+                          <tr key={pkg.id} className="hover:bg-slate-50/90 transition-colors">
+                            <td className="py-3 px-4 font-medium text-slate-900">
+                              {pkg.customerName}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setMobileDetailPackage(pkg)}
+                                aria-label={`View details for ${pkg.customerName} (${pkg.customerMobileNo})`}
+                                className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
+                              >
+                                {pkg.customerMobileNo}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Desktop Full Table */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
                         <th className="py-3 px-5 whitespace-nowrap">Date</th>
@@ -812,7 +1002,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-sm">
-                      {currentMonthPackages.map((pkg) => {
+                      {visiblePackages.map((pkg) => {
                         const used = getSoldPackageServicesUsed(pkg);
                         const balance = pkg.serviceValue - used;
                         const isActive = pkg.serviceValue > 0 && balance > 0;
@@ -873,7 +1063,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       })}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </section>
           </main>
@@ -886,31 +1077,112 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-900">
-                    Regular Bills · {currentMonthLabel}
+                    Regular Bills ·{' '}
+                    {packagesPeriodFilter === 'today'
+                      ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
+                      : currentMonthLabel}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    Separate from packages · {currentMonthRegularBills.length}{' '}
-                    {currentMonthRegularBills.length === 1 ? 'bill' : 'bills'} ·{' '}
-                    {formatCurrency(currentMonthRegularTotal)} total
+                    Separate from packages · {visibleRegularBills.length}{' '}
+                    {visibleRegularBills.length === 1 ? 'bill' : 'bills'} ·{' '}
+                    {formatCurrency(visibleRegularTotal)} total
                   </p>
                 </div>
-                <span className="text-[11px] font-medium text-slate-500">
-                  Read-only reference
-                </span>
+                <div
+                  role="group"
+                  aria-label="Filter regular bills list period"
+                  className="inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
+                >
+                  {(
+                    [
+                      { id: 'today', label: `Today (${todayRegularBills.length})` },
+                      {
+                        id: 'month',
+                        label: `This Month (${currentMonthRegularBills.length})`,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const isSelected = packagesPeriodFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPackagesPeriodFilter(opt.id)}
+                        aria-pressed={isSelected}
+                        className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                          isSelected
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {currentMonthRegularBills.length === 0 ? (
+              {visibleRegularBills.length === 0 ? (
                 <div className="py-16 px-6 text-center">
                   <p className="text-sm font-medium text-slate-900">
-                    No regular bills for {currentMonthLabel} yet
+                    {packagesPeriodFilter === 'today'
+                      ? 'No regular bills created today yet'
+                      : `No regular bills for ${currentMonthLabel} yet`}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Regular service bills created this month will appear here for reference.
+                    {packagesPeriodFilter === 'today'
+                      ? 'Regular service bills created today will appear here for reference.'
+                      : 'Regular service bills created this month will appear here for reference.'}
                   </p>
+                  {packagesPeriodFilter === 'today' &&
+                    currentMonthRegularBills.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPackagesPeriodFilter('month')}
+                        className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
+                      >
+                        View This Month ({currentMonthRegularBills.length})
+                      </button>
+                    )}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
+                <>
+                  {/* Mobile Compact Table: Customer Name + Clickable Mobile No */}
+                  <div className="lg:hidden">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
+                          <th className="py-2.5 px-4">Customer Name</th>
+                          <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                            Mobile No
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-sm">
+                        {visibleRegularBills.map((inv) => (
+                          <tr key={inv.id} className="hover:bg-slate-50/90 transition-colors">
+                            <td className="py-3 px-4 font-medium text-slate-900">
+                              {inv.customerName}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setMobileDetailRegularBill(inv)}
+                                aria-label={`View bill details for ${inv.customerName} (${inv.customerMobileNo})`}
+                                className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
+                              >
+                                {inv.customerMobileNo}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Desktop Full Table */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
                         <th className="py-3 px-5 whitespace-nowrap">Date</th>
@@ -923,7 +1195,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-sm">
-                      {currentMonthRegularBills.map((inv) => (
+                      {visibleRegularBills.map((inv) => (
                         <tr key={inv.id} className="hover:bg-slate-50/90 transition-colors">
                           <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
                             {formatDateShort(`${inv.date}T12:00:00`)}
@@ -978,7 +1250,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </section>
           </main>
@@ -1534,13 +1807,21 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       {/* Mobile Pinned Footer Totals Bar (hidden while viewing invoice or printing) */}
       {!invoiceSnapshot && (
         <footer
-          aria-label="Today's totals footer bar"
+          aria-label={
+            isFooterMonthView
+              ? `${currentMonthLabel} totals footer bar`
+              : "Today's totals footer bar"
+          }
           className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)] print:hidden"
         >
           <button
             type="button"
             onClick={() => setIsTodaySummaryOpen(true)}
-            aria-label="View full today's summary"
+            aria-label={
+              isFooterMonthView
+                ? `View full ${currentMonthLabel} summary`
+                : "View full today's summary"
+            }
             className="w-full grid grid-cols-4 divide-x divide-slate-200 text-center cursor-pointer active:bg-slate-50 transition-colors"
           >
             <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
@@ -1548,7 +1829,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 Pkg
               </span>
               <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
-                {formatCurrency(todayStats.totalPackageValueToday)}
+                {formatCurrency(footerStats.totalPackageValue)}
               </span>
             </div>
 
@@ -1557,7 +1838,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 Used
               </span>
               <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
-                {formatCurrency(todayStats.totalServiceValueToday)}
+                {formatCurrency(footerStats.totalServiceValue)}
               </span>
             </div>
 
@@ -1566,7 +1847,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 Reg
               </span>
               <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
-                {formatCurrency(todayStats.regularBillsToday)}
+                {formatCurrency(footerStats.regularBillsTotal)}
               </span>
             </div>
 
@@ -1575,14 +1856,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 Total
               </span>
               <span className="text-xs font-mono font-bold text-naturals-900 tabular-nums truncate max-w-full mt-0.5">
-                {formatCurrency(todayStats.totalSaleToday)}
+                {formatCurrency(footerStats.totalSale)}
               </span>
             </div>
           </button>
         </footer>
       )}
 
-      {/* Mobile Today's Summary Bottom Sheet */}
+      {/* Mobile Summary Bottom Sheet */}
       {isTodaySummaryOpen && (
         <div
           className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 print:hidden"
@@ -1601,16 +1882,25 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   id="mobile-today-summary-title"
                   className="font-display text-base font-semibold text-slate-900"
                 >
-                  Today&apos;s Summary
+                  {isFooterMonthView
+                    ? `${currentMonthLabel} Summary`
+                    : "Today's Summary"}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {session.branch} · {formatDateShort(`${todayYmd}T12:00:00`)}
+                  {session.branch} ·{' '}
+                  {isFooterMonthView
+                    ? currentMonthLabel
+                    : formatDateShort(`${todayYmd}T12:00:00`)}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsTodaySummaryOpen(false)}
-                aria-label="Close today's summary"
+                aria-label={
+                  isFooterMonthView
+                    ? `Close ${currentMonthLabel} summary`
+                    : "Close today's summary"
+                }
                 className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1623,11 +1913,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   Total Package Value
                 </span>
                 <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(todayStats.totalPackageValueToday)}
+                  {formatCurrency(footerStats.totalPackageValue)}
                 </span>
                 <span className="text-[11px] text-slate-500 tabular-nums">
-                  {todayStats.newPackagesCount}{' '}
-                  {todayStats.newPackagesCount === 1 ? 'package' : 'packages'} sold
+                  {footerStats.newPackagesCount}{' '}
+                  {footerStats.newPackagesCount === 1 ? 'package' : 'packages'} sold
                 </span>
               </div>
 
@@ -1636,33 +1926,33 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   Total Service Value
                 </span>
                 <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
-                  {formatCurrency(todayStats.totalServiceValueToday)}
+                  {formatCurrency(footerStats.totalServiceValue)}
                 </span>
                 <span className="text-[11px] text-slate-500 tabular-nums">
-                  {todayStats.serviceEntriesCount}{' '}
-                  {todayStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
+                  {footerStats.serviceEntriesCount}{' '}
+                  {footerStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
                 </span>
               </div>
 
               <div className="bg-white p-4 flex flex-col justify-between gap-1">
                 <span className="text-xs font-medium text-slate-500">
-                  Regular Bills Today
+                  {isFooterMonthView ? 'Regular Bills' : 'Regular Bills Today'}
                 </span>
                 <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(todayStats.regularBillsToday)}
+                  {formatCurrency(footerStats.regularBillsTotal)}
                 </span>
                 <span className="text-[11px] text-slate-500 tabular-nums">
-                  {todayStats.regularBillsCount}{' '}
-                  {todayStats.regularBillsCount === 1 ? 'bill' : 'bills'} issued
+                  {footerStats.regularBillsCount}{' '}
+                  {footerStats.regularBillsCount === 1 ? 'bill' : 'bills'} issued
                 </span>
               </div>
 
               <div className="bg-naturals-50/80 p-4 flex flex-col justify-between gap-1">
                 <span className="text-xs font-semibold text-naturals-800">
-                  Total Sale Today
+                  {isFooterMonthView ? 'Total Sale' : 'Total Sale Today'}
                 </span>
                 <span className="font-display text-xl font-semibold text-naturals-900 tabular-nums">
-                  {formatCurrency(todayStats.totalSaleToday)}
+                  {formatCurrency(footerStats.totalSale)}
                 </span>
                 <span className="text-[11px] text-naturals-700">
                   Packages + Regular
@@ -1672,6 +1962,233 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Mobile Package Details Popup */}
+      {mobileDetailPackage && (() => {
+        const pkg = mobileDetailPackage;
+        const used = getSoldPackageServicesUsed(pkg);
+        const balance = pkg.serviceValue - used;
+        const isActive = pkg.serviceValue > 0 && balance > 0;
+        return (
+          <div
+            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mgr-mobile-pkg-detail-title"
+            onClick={() => setMobileDetailPackage(null)}
+          >
+            <div
+              className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2
+                    id="mgr-mobile-pkg-detail-title"
+                    className="font-display text-base font-semibold text-slate-900 truncate"
+                  >
+                    {pkg.customerName}
+                  </h2>
+                  <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
+                    {pkg.customerMobileNo}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileDetailPackage(null)}
+                  aria-label="Close package details"
+                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Date
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-slate-900">
+                      {formatDateShort(pkg.assignedAt)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Receipt No
+                    </span>
+                    <span className="font-mono text-xs font-medium text-slate-900">
+                      {pkg.receiptNo}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Package
+                    </span>
+                    <span className="text-sm font-medium text-slate-900 tabular-nums">
+                      {formatPackagePayGetLabel(pkg.packageValue, pkg.serviceValue)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Used
+                    </span>
+                    <span className="font-mono text-sm tabular-nums text-slate-800">
+                      {formatCurrency(used)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Balance
+                    </span>
+                    <span
+                      className={`font-mono text-sm font-semibold tabular-nums ${
+                        isActive
+                          ? 'text-naturals-700'
+                          : balance === 0
+                          ? 'text-slate-600'
+                          : 'text-amber-700'
+                      }`}
+                    >
+                      {formatCurrency(balance)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Status
+                    </span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        isActive ? 'text-emerald-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {isActive ? 'Active' : 'Closed'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDetailPackage(null);
+                      setHistoryPackage(pkg);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <History className="w-4 h-4" aria-hidden="true" />
+                    View History
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Mobile Regular Bill Details Popup */}
+      {mobileDetailRegularBill && (() => {
+        const inv = mobileDetailRegularBill;
+        return (
+          <div
+            className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mgr-mobile-reg-detail-title"
+            onClick={() => setMobileDetailRegularBill(null)}
+          >
+            <div
+              className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2
+                    id="mgr-mobile-reg-detail-title"
+                    className="font-display text-base font-semibold text-slate-900 truncate"
+                  >
+                    {inv.customerName}
+                  </h2>
+                  <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
+                    {inv.customerMobileNo}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileDetailRegularBill(null)}
+                  aria-label="Close bill details"
+                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Date
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-slate-900">
+                      {formatDateShort(`${inv.date}T12:00:00`)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Bill No
+                    </span>
+                    <span className="font-mono text-xs font-medium text-slate-900">
+                      {inv.receiptNo}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-[11px] font-medium text-slate-500 block">
+                      Service Value (incl. GST)
+                    </span>
+                    <span className="font-mono text-lg font-semibold tabular-nums text-slate-900">
+                      {formatCurrency(inv.serviceValue)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDetailRegularBill(null);
+                      setViewingRegularInvoice({
+                        invoiceKind: 'regular',
+                        customerName: inv.customerName,
+                        customerMobileNo: inv.customerMobileNo,
+                        receiptNo: inv.receiptNo,
+                        packageName: 'Regular Service',
+                        previousBalance: 0,
+                        servicesValueUsed: inv.serviceValue,
+                        balanceServicesValue: 0,
+                        latestServiceAmount: inv.serviceValue,
+                        date: parseDateToYmd(inv.date || inv.createdAt) || inv.date,
+                        actionType: 'updated',
+                        branchId: session.branchId,
+                        branchName: session.branch,
+                        branchAddress: session.branchAddress,
+                        branchPhone: session.branchPhone,
+                        branchGstin: session.branchGstin,
+                        branchLogoDataUrl: session.branchLogoDataUrl,
+                        savedAt: inv.createdAt,
+                        recordedBy: inv.createdByName,
+                      });
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <ReceiptText className="w-4 h-4" aria-hidden="true" />
+                    View Invoice
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

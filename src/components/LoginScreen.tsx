@@ -150,14 +150,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const displayError = localError || authError;
 
   return (
-    <div className="min-h-screen bg-[#f5f7fa] flex items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
+    <div className="min-h-screen bg-[#f6f4ec] flex items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl overflow-hidden bg-[#0c1a2e] mb-3 shadow-sm ring-1 ring-slate-200/80">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl overflow-hidden bg-[#335c67] mb-3 shadow-sm ring-1 ring-[#335c67]/20">
             <img
-              src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+              src="/assets/aistudio/image_f62719ea_0c369de1.png"
               alt="Salon Package Manager"
-              className="w-full h-full object-cover scale-[1.16]"
+              className="w-full h-full object-contain scale-[1.32]"
             />
           </div>
           <h1 className="font-display text-2xl font-semibold text-slate-900 tracking-tight">

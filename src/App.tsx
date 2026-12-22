@@ -118,9 +118,24 @@ export default function App() {
   const [ownerBranchFilter, setOwnerBranchFilter] = useState<string>('all');
   const [ownerSelectedMonth, setOwnerSelectedMonth] = useState<string>('all');
   const [ownerSelectedYear, setOwnerSelectedYear] = useState<string>('all');
+  const [ownerMobilePeriodFilter, setOwnerMobilePeriodFilter] = useState<'today' | 'month'>(
+    'today'
+  );
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const packageServicesCacheRef = useRef<Map<string, CachedPackageServicesEntry>>(
     new Map()
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     packageServicesCacheRef.current.clear();
@@ -415,11 +430,87 @@ export default function App() {
     ownerSelectedYear,
   ]);
 
+  const ownerMobilePeriodStats = useMemo(() => {
+    const todayYmd = getTodayDateInputValue();
+    const currentMonthPrefix = todayYmd.slice(0, 7);
+    const [yr, mo] = currentMonthPrefix.split('-').map(Number);
+    const currentMonthLabel =
+      yr && mo
+        ? new Date(yr, mo - 1, 1).toLocaleDateString('en-IN', {
+            month: 'long',
+            year: 'numeric',
+          })
+        : 'Current Month';
+
+    const matchesBranch = (branchId?: string): boolean => {
+      if (ownerBranchFilter === 'all') return true;
+      if (ownerBranchFilter === '__unassigned__') return !branchId;
+      return branchId === ownerBranchFilter;
+    };
+
+    const matchesPeriod = (ymd: string | null): boolean => {
+      if (!ymd) return false;
+      return ownerMobilePeriodFilter === 'today'
+        ? ymd === todayYmd
+        : ymd.startsWith(currentMonthPrefix);
+    };
+
+    let packagesValue = 0;
+    let pendingServicesValue = 0;
+    let totalSoldCount = 0;
+    let activePackagesCount = 0;
+    let closedPackagesCount = 0;
+
+    for (const item of db.soldPackages) {
+      if (!matchesBranch(item.branchId)) continue;
+      if (!matchesPeriod(parseDateToYmd(item.assignedAt))) continue;
+      packagesValue += Number(item.packageValue) || 0;
+      totalSoldCount += 1;
+      const used = getSoldPackageServicesUsed(item);
+      const balance = item.serviceValue - used;
+      pendingServicesValue += Math.max(0, balance);
+      if (item.serviceValue > 0 && balance > 0) {
+        activePackagesCount += 1;
+      } else {
+        closedPackagesCount += 1;
+      }
+    }
+
+    let regularTotal = 0;
+    let regularCount = 0;
+    for (const inv of db.regularInvoices) {
+      if (!matchesBranch(inv.branchId)) continue;
+      if (!matchesPeriod(parseDateToYmd(inv.date || inv.createdAt))) continue;
+      regularTotal += Number.isFinite(inv.serviceValue) ? inv.serviceValue : 0;
+      regularCount += 1;
+    }
+
+    return {
+      periodLabel:
+        ownerMobilePeriodFilter === 'today'
+          ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
+          : currentMonthLabel,
+      shortPeriodTitle:
+        ownerMobilePeriodFilter === 'today'
+          ? "Today's Summary"
+          : `${currentMonthLabel} Summary`,
+      packagesValue,
+      pendingServicesValue,
+      totalSoldCount,
+      activePackagesCount,
+      closedPackagesCount,
+      regularTotal,
+      regularCount,
+      totalRevenue: packagesValue + regularTotal,
+    };
+  }, [db.soldPackages, db.regularInvoices, ownerBranchFilter, ownerMobilePeriodFilter]);
+
   const handleLogout = async () => {
     setSelectedHistoryPackage(null);
     setOwnerBranchFilter('all');
     setOwnerSelectedMonth('all');
     setOwnerSelectedYear('all');
+    setOwnerMobilePeriodFilter('today');
     if (USE_LOCAL_MOCK_DATA) {
       await signOutLocalDemo();
       return;
@@ -698,7 +789,7 @@ export default function App() {
 
   if (!authReady || (firebaseUser && isResolvingAccess)) {
     return (
-      <div className="min-h-screen bg-[#f5f7fa] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#f6f4ec] flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3 text-slate-600">
           <Loader2 className="w-7 h-7 text-naturals-700 animate-spin" aria-hidden="true" />
           <p className="text-sm font-medium">Connecting to Salon Package Manager…</p>
@@ -780,11 +871,11 @@ export default function App() {
         {/* Brand */}
         <div className="px-5 h-16 flex items-center justify-between border-b border-naturals-900">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden bg-[#0c1a2e] shrink-0">
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg overflow-hidden bg-[#335c67] shrink-0">
               <img
-                src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+                src="/assets/aistudio/image_f62719ea_0c369de1.png"
                 alt="Salon Package Manager"
-                className="w-full h-full object-cover scale-[1.16]"
+                className="w-full h-full object-contain scale-[1.32]"
               />
             </span>
             <span className="font-display text-sm font-semibold text-white tracking-tight leading-tight">
@@ -808,8 +899,8 @@ export default function App() {
                 aria-current={isActive ? 'page' : undefined}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'bg-naturals-700 text-white'
-                    : 'text-naturals-200 hover:text-white hover:bg-naturals-900'
+                    ? 'bg-[#e09f3e] text-[#1f3940] font-semibold'
+                    : 'text-[#e8eff0] hover:text-white hover:bg-naturals-900'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -841,7 +932,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#f5f7fa] flex">
+    <div className="min-h-screen bg-[#f6f4ec] flex">
       {/* Desktop Sidebar (240px) */}
       <aside className="hidden lg:block w-60 shrink-0 border-r border-naturals-900 sticky top-0 h-screen">
         {sidebarContent}
@@ -853,11 +944,11 @@ export default function App() {
         <header className="lg:hidden sticky top-0 z-30 bg-naturals-950 text-white shadow-sm">
           <div className="px-4 h-12 flex items-center justify-between gap-3 border-b border-naturals-900">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md overflow-hidden bg-[#0c1a2e] shrink-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-md overflow-hidden bg-[#335c67] shrink-0">
                 <img
-                  src="/assets/aistudio/image_53519acc_50bacfdd.jpg"
+                  src="/assets/aistudio/image_f62719ea_0c369de1.png"
                   alt="Salon Package Manager"
-                  className="w-full h-full object-cover scale-[1.16]"
+                  className="w-full h-full object-contain scale-[1.32]"
                 />
               </span>
               <div className="min-w-0">
@@ -903,8 +994,8 @@ export default function App() {
                     aria-current={isActive ? 'page' : undefined}
                     className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                       isActive
-                        ? 'border-naturals-700 text-naturals-700 bg-naturals-50/60'
-                        : 'border-transparent text-slate-600 hover:text-slate-900'
+                        ? 'border-[#e09f3e] text-[#335c67] bg-[#fff3b0]/45'
+                        : 'border-transparent text-[#5d6b70] hover:text-[#335c67]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -916,13 +1007,13 @@ export default function App() {
         </header>
 
         {/* Desktop Top Bar */}
-        <header className="hidden lg:flex h-16 bg-white border-b border-slate-200 px-8 items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="hidden lg:flex h-16 bg-naturals-950 border-b border-naturals-900 px-8 items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-2 text-sm min-w-0">
-            <span className="text-slate-500 whitespace-nowrap">Owner Dashboard</span>
-            <span className="text-slate-300" aria-hidden="true">
+            <span className="text-naturals-200 whitespace-nowrap">Owner Dashboard</span>
+            <span className="text-naturals-400" aria-hidden="true">
               /
             </span>
-            <h1 className="font-display font-semibold text-slate-900 truncate">
+            <h1 className="font-display font-semibold text-white truncate">
               {activeTab === 'dashboard'
                 ? 'Dashboard'
                 : activeTab === 'regular-bills'
@@ -938,7 +1029,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs text-slate-500 whitespace-nowrap">
+            <span className="text-xs text-naturals-200 whitespace-nowrap">
               {session.branch}
             </span>
           </div>
@@ -984,6 +1075,9 @@ export default function App() {
               canCrud={canCrud}
               branchFilter={ownerBranchFilter}
               onBranchFilterChange={setOwnerBranchFilter}
+              mobilePeriodFilter={ownerMobilePeriodFilter}
+              onMobilePeriodFilterChange={setOwnerMobilePeriodFilter}
+              isMobileViewport={isMobileViewport}
               onUpdateRegularInvoice={handleOwnerUpdateRegularInvoice}
               onDeleteRegularInvoice={handleOwnerDeleteRegularInvoice}
             />
@@ -1034,6 +1128,9 @@ export default function App() {
               onSelectedMonthChange={setOwnerSelectedMonth}
               selectedYear={ownerSelectedYear}
               onSelectedYearChange={setOwnerSelectedYear}
+              mobilePeriodFilter={ownerMobilePeriodFilter}
+              onMobilePeriodFilterChange={setOwnerMobilePeriodFilter}
+              isMobileViewport={isMobileViewport}
               onOpenHistory={(sold) => setSelectedHistoryPackage(sold)}
               onImportPackages={handleImportPackages}
               onUpdatePackage={handleOwnerUpdatePackage}
@@ -1053,146 +1150,262 @@ export default function App() {
       />
 
       {/* Sticky Mobile Footer Totals Bar (shown across all Owner tabs) */}
-      <footer
-        aria-label="Owner summary footer bar"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
-      >
-        <button
-          type="button"
-          onClick={() => setIsOwnerMobileSummaryOpen(true)}
-          aria-label="View full revenue and package summary"
-          className="w-full grid grid-cols-4 divide-x divide-slate-200 text-center cursor-pointer active:bg-slate-50 transition-colors"
-        >
-          <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-            <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-              Pkgs
-            </span>
-            <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
-              {formatCurrency(ownerFooterStats.totalPackagesValue)}
-            </span>
-          </div>
+      {(() => {
+        const useSyncedPeriodFooter =
+          activeTab === 'dashboard' || activeTab === 'regular-bills';
 
-          <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-            <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-              Pending
-            </span>
-            <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
-              {formatCurrency(ownerFooterStats.pendingServicesValue)}
-            </span>
-          </div>
-
-          <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-            <span className="text-[10px] font-medium uppercase tracking-wide text-emerald-700 leading-tight">
-              Month
-            </span>
-            <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums truncate max-w-full mt-0.5">
-              {formatCurrency(ownerFooterStats.monthTotalRevenue)}
-            </span>
-          </div>
-
-          <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-700 leading-tight">
-              Today
-            </span>
-            <span className="text-xs font-mono font-bold text-sky-800 tabular-nums truncate max-w-full mt-0.5">
-              {formatCurrency(ownerFooterStats.todayTotalRevenue)}
-            </span>
-          </div>
-        </button>
-      </footer>
-
-      {/* Mobile Owner Summary Bottom Sheet */}
-      {isOwnerMobileSummaryOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mobile-owner-summary-title"
-          onClick={() => setIsOwnerMobileSummaryOpen(false)}
-        >
-          <div
-            className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div>
-                <h2
-                  id="mobile-owner-summary-title"
-                  className="font-display text-base font-semibold text-slate-900"
-                >
-                  Summary · {ownerActiveBranchLabel}
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {ownerFooterStats.monthLabel} · Today: {ownerFooterStats.todayLabel}
-                </p>
-              </div>
+        return (
+          <>
+            <footer
+              aria-label="Owner summary footer bar"
+              className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
+            >
               <button
                 type="button"
-                onClick={() => setIsOwnerMobileSummaryOpen(false)}
-                aria-label="Close summary"
-                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                onClick={() => setIsOwnerMobileSummaryOpen(true)}
+                aria-label="View full revenue and package summary"
+                className="w-full grid grid-cols-4 divide-x divide-slate-200 text-center cursor-pointer active:bg-slate-50 transition-colors"
               >
-                <X className="w-4 h-4" />
+                {useSyncedPeriodFooter ? (
+                  <>
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                        Pkgs
+                      </span>
+                      <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerMobilePeriodStats.packagesValue)}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                        Pending
+                      </span>
+                      <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerMobilePeriodStats.pendingServicesValue)}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-emerald-700 leading-tight">
+                        Reg
+                      </span>
+                      <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerMobilePeriodStats.regularTotal)}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-700 leading-tight">
+                        Total
+                      </span>
+                      <span className="text-xs font-mono font-bold text-sky-800 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerMobilePeriodStats.totalRevenue)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                        Pkgs
+                      </span>
+                      <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerFooterStats.totalPackagesValue)}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+                        Pending
+                      </span>
+                      <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerFooterStats.pendingServicesValue)}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-emerald-700 leading-tight">
+                        Month
+                      </span>
+                      <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerFooterStats.monthTotalRevenue)}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-700 leading-tight">
+                        Today
+                      </span>
+                      <span className="text-xs font-mono font-bold text-sky-800 tabular-nums truncate max-w-full mt-0.5">
+                        {formatCurrency(ownerFooterStats.todayTotalRevenue)}
+                      </span>
+                    </div>
+                  </>
+                )}
               </button>
-            </div>
+            </footer>
 
-            <div className="grid grid-cols-2 gap-px bg-slate-200">
-              <div className="bg-white p-4 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-500">
-                  Total Packages Value
-                </span>
-                <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(ownerFooterStats.totalPackagesValue)}
-                </span>
-                <span className="text-[11px] text-slate-500 tabular-nums">
-                  {ownerFooterStats.totalSoldCount} sold (
-                  {ownerFooterStats.activePackagesCount} active,{' '}
-                  {ownerFooterStats.closedPackagesCount} closed)
-                </span>
-              </div>
+            {/* Mobile Owner Summary Bottom Sheet */}
+            {isOwnerMobileSummaryOpen && (
+              <div
+                className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="mobile-owner-summary-title"
+                onClick={() => setIsOwnerMobileSummaryOpen(false)}
+              >
+                <div
+                  className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                    <div>
+                      <h2
+                        id="mobile-owner-summary-title"
+                        className="font-display text-base font-semibold text-slate-900"
+                      >
+                        {useSyncedPeriodFooter
+                          ? `${ownerMobilePeriodStats.shortPeriodTitle} · ${ownerActiveBranchLabel}`
+                          : `Summary · ${ownerActiveBranchLabel}`}
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {useSyncedPeriodFooter
+                          ? ownerMobilePeriodStats.periodLabel
+                          : `${ownerFooterStats.monthLabel} · Today: ${ownerFooterStats.todayLabel}`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsOwnerMobileSummaryOpen(false)}
+                      aria-label="Close summary"
+                      className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
 
-              <div className="bg-white p-4 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-slate-500">
-                  Pending Services Value
-                </span>
-                <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
-                  {formatCurrency(ownerFooterStats.pendingServicesValue)}
-                </span>
-                <span className="text-[11px] text-slate-500 tabular-nums">
-                  {ownerFooterStats.activePackagesCount} active{' '}
-                  {ownerFooterStats.activePackagesCount === 1 ? 'package' : 'packages'}
-                </span>
-              </div>
+                  {useSyncedPeriodFooter ? (
+                    <div className="grid grid-cols-2 gap-px bg-slate-200">
+                      <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-medium text-slate-500">
+                          Packages Value
+                        </span>
+                        <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(ownerMobilePeriodStats.packagesValue)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {ownerMobilePeriodStats.totalSoldCount} sold (
+                          {ownerMobilePeriodStats.activePackagesCount} active,{' '}
+                          {ownerMobilePeriodStats.closedPackagesCount} closed)
+                        </span>
+                      </div>
 
-              <div className="bg-white p-4 flex flex-col justify-between gap-1">
-                <span className="text-xs font-medium text-emerald-700">
-                  Revenue · {ownerFooterStats.monthLabel}
-                </span>
-                <span className="font-display text-xl font-semibold text-emerald-700 tabular-nums">
-                  {formatCurrency(ownerFooterStats.monthTotalRevenue)}
-                </span>
-                <span className="text-[11px] text-slate-500 tabular-nums">
-                  Pkg: {formatCurrency(ownerFooterStats.monthPackageRevenue)} + Reg:{' '}
-                  {formatCurrency(ownerFooterStats.monthRegularRevenue)}
-                </span>
-              </div>
+                      <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-medium text-slate-500">
+                          Pending Services Value
+                        </span>
+                        <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
+                          {formatCurrency(ownerMobilePeriodStats.pendingServicesValue)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {ownerMobilePeriodStats.activePackagesCount} active{' '}
+                          {ownerMobilePeriodStats.activePackagesCount === 1
+                            ? 'package'
+                            : 'packages'}
+                        </span>
+                      </div>
 
-              <div className="bg-sky-50/70 p-4 flex flex-col justify-between gap-1">
-                <span className="text-xs font-semibold text-sky-800">
-                  Revenue · Today
-                </span>
-                <span className="font-display text-xl font-semibold text-sky-800 tabular-nums">
-                  {formatCurrency(ownerFooterStats.todayTotalRevenue)}
-                </span>
-                <span className="text-[11px] text-sky-700 tabular-nums">
-                  Pkg: {formatCurrency(ownerFooterStats.todayPackageRevenue)} + Reg:{' '}
-                  {formatCurrency(ownerFooterStats.todayRegularRevenue)}
-                </span>
+                      <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-medium text-emerald-700">
+                          Regular Bills
+                        </span>
+                        <span className="font-display text-xl font-semibold text-emerald-700 tabular-nums">
+                          {formatCurrency(ownerMobilePeriodStats.regularTotal)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {ownerMobilePeriodStats.regularCount}{' '}
+                          {ownerMobilePeriodStats.regularCount === 1 ? 'bill' : 'bills'}{' '}
+                          issued
+                        </span>
+                      </div>
+
+                      <div className="bg-sky-50/70 p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-semibold text-sky-800">
+                          Total Revenue
+                        </span>
+                        <span className="font-display text-xl font-semibold text-sky-800 tabular-nums">
+                          {formatCurrency(ownerMobilePeriodStats.totalRevenue)}
+                        </span>
+                        <span className="text-[11px] text-sky-700 tabular-nums">
+                          Packages + Regular
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-px bg-slate-200">
+                      <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-medium text-slate-500">
+                          Total Packages Value
+                        </span>
+                        <span className="font-display text-xl font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(ownerFooterStats.totalPackagesValue)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {ownerFooterStats.totalSoldCount} sold (
+                          {ownerFooterStats.activePackagesCount} active,{' '}
+                          {ownerFooterStats.closedPackagesCount} closed)
+                        </span>
+                      </div>
+
+                      <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-medium text-slate-500">
+                          Pending Services Value
+                        </span>
+                        <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
+                          {formatCurrency(ownerFooterStats.pendingServicesValue)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {ownerFooterStats.activePackagesCount} active{' '}
+                          {ownerFooterStats.activePackagesCount === 1
+                            ? 'package'
+                            : 'packages'}
+                        </span>
+                      </div>
+
+                      <div className="bg-white p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-medium text-emerald-700">
+                          Revenue · {ownerFooterStats.monthLabel}
+                        </span>
+                        <span className="font-display text-xl font-semibold text-emerald-700 tabular-nums">
+                          {formatCurrency(ownerFooterStats.monthTotalRevenue)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          Pkg: {formatCurrency(ownerFooterStats.monthPackageRevenue)} + Reg:{' '}
+                          {formatCurrency(ownerFooterStats.monthRegularRevenue)}
+                        </span>
+                      </div>
+
+                      <div className="bg-sky-50/70 p-4 flex flex-col justify-between gap-1">
+                        <span className="text-xs font-semibold text-sky-800">
+                          Revenue · Today
+                        </span>
+                        <span className="font-display text-xl font-semibold text-sky-800 tabular-nums">
+                          {formatCurrency(ownerFooterStats.todayTotalRevenue)}
+                        </span>
+                        <span className="text-[11px] text-sky-700 tabular-nums">
+                          Pkg: {formatCurrency(ownerFooterStats.todayPackageRevenue)} + Reg:{' '}
+                          {formatCurrency(ownerFooterStats.todayRegularRevenue)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }
