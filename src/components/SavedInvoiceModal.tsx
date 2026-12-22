@@ -3,6 +3,7 @@ import { Check, MessageCircle, X } from 'lucide-react';
 import { formatDateShort } from '../data/salonStore';
 import {
   buildWhatsAppChatUrl,
+  buildWhatsAppChatWithTextUrl,
   copyInvoiceImageOnly,
   renderThermalInvoiceBlob,
   shareInvoiceImageOnWhatsApp,
@@ -53,6 +54,7 @@ export const SavedInvoiceModal: React.FC<SavedInvoiceModalProps> = ({
     typeof navigator.canShare === 'function';
 
   const waUrl = buildWhatsAppChatUrl(invoice.customerMobileNo);
+  const waTextUrl = buildWhatsAppChatWithTextUrl(invoice);
 
   const handleDesktopWhatsAppClick = () => {
     setShareNote('Copying invoice image & opening WhatsApp chat…');
@@ -138,36 +140,66 @@ export const SavedInvoiceModal: React.FC<SavedInvoiceModalProps> = ({
           )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
-          {canNativeFileShare ? (
+        <div className="px-5 py-3.5 border-t border-slate-200 bg-white space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-3">
+            {canNativeFileShare ? (
+              <a
+                href={waTextUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setShareNote(
+                    `Opening WhatsApp chat for ${invoice.customerMobileNo} with invoice details ready to send.`
+                  );
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                Share via WhatsApp
+              </a>
+            ) : (
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleDesktopWhatsAppClick}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                Share via WhatsApp
+              </a>
+            )}
             <button
               type="button"
-              disabled={isSharing}
-              onClick={handleMobileShareClick}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onClose}
+              className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <MessageCircle className="w-4 h-4" aria-hidden="true" />
-              {isSharing ? 'Preparing...' : 'Share Image on WhatsApp'}
+              Close
             </button>
-          ) : (
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleDesktopWhatsAppClick}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <MessageCircle className="w-4 h-4" aria-hidden="true" />
-              Share via WhatsApp
-            </a>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Close
-          </button>
+          </div>
+          <div className="text-center">
+            {canNativeFileShare ? (
+              <button
+                type="button"
+                disabled={isSharing}
+                onClick={handleMobileShareClick}
+                className="text-[11px] font-medium text-emerald-700 hover:underline disabled:opacity-60 cursor-pointer"
+              >
+                {isSharing
+                  ? 'Preparing image...'
+                  : 'Share receipt image instead (pick contact manually)'}
+              </button>
+            ) : (
+              <a
+                href={waTextUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-medium text-emerald-700 hover:underline"
+              >
+                Open chat with bill text instead
+              </a>
+            )}
+          </div>
         </div>
       </div>
     </div>

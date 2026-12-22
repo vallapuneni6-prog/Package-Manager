@@ -48,6 +48,55 @@ export function buildWhatsAppChatUrl(mobileNo: string): string {
   return waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
 }
 
+/** Builds a clean, brand-neutral receipt text summary for direct WhatsApp sharing. */
+export function buildInvoiceWhatsAppMessage(data: ThermalInvoiceData): string {
+  const branchTitle = formatBranchTitle(data.branchName);
+  const rawDate = (data.date || '').trim();
+  const dateStr = rawDate
+    ? formatDateShort(rawDate.includes('T') ? rawDate : `${rawDate}T12:00:00`)
+    : '—';
+  const isRegular = data.invoiceKind === 'regular';
+
+  const header = branchTitle
+    ? `*${branchTitle}*\n${isRegular ? 'Service Invoice' : 'Package Invoice'}`
+    : isRegular
+    ? '*Service Invoice*'
+    : '*Package Invoice*';
+
+  const lines: string[] = [
+    header,
+    '',
+    `Customer: ${data.customerName}`,
+    `Bill No: ${data.receiptNo}`,
+    `Date: ${dateStr}`,
+  ];
+
+  if (isRegular) {
+    lines.push(
+      `Service Value (incl. GST): *${formatCurrency(data.latestServiceAmount)}*`
+    );
+  } else {
+    lines.push(`Package: ${data.packageName}`);
+    if (data.actionType === 'updated') {
+      lines.push(`Previous Balance: ${formatCurrency(data.previousBalance)}`);
+      lines.push(`Services Used Today: ${formatCurrency(data.latestServiceAmount)}`);
+    } else if (data.latestServiceAmount > 0) {
+      lines.push(`Initial Services: ${formatCurrency(data.latestServiceAmount)}`);
+    }
+    lines.push(`*Balance Service Value: ${formatCurrency(data.balanceServicesValue)}*`);
+  }
+
+  lines.push('', 'Thank you for visiting us!');
+  return lines.join('\n');
+}
+
+/** Opens the exact customer's WhatsApp chat directly with the formatted receipt pre-filled. */
+export function buildWhatsAppChatWithTextUrl(data: ThermalInvoiceData): string {
+  const baseUrl = buildWhatsAppChatUrl(data.customerMobileNo);
+  const text = encodeURIComponent(buildInvoiceWhatsAppMessage(data));
+  return `${baseUrl}?text=${text}`;
+}
+
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();

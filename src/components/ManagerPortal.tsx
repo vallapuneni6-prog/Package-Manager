@@ -33,6 +33,7 @@ import {
 } from '../types/salon';
 import {
   buildWhatsAppChatUrl,
+  buildWhatsAppChatWithTextUrl,
   copyInvoiceImageOnly,
   renderThermalInvoiceBlob,
   shareInvoiceImageOnWhatsApp,
@@ -1092,17 +1093,23 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               fallbackBranchName={session.branch}
             />
 
-            {/* Share Invoice Image via WhatsApp & Return Actions */}
+            {/* Share Invoice via WhatsApp & Return Actions */}
             <div className="mt-4 w-full max-w-[340px] flex items-center justify-between gap-3 print:hidden">
               {canNativeFileShare ? (
-                <button
-                  type="button"
-                  onClick={handleMobileShareWhatsApp}
+                <a
+                  href={buildWhatsAppChatWithTextUrl(invoiceSnapshot)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    setShareNote(
+                      `Opening WhatsApp chat for ${invoiceSnapshot.customerMobileNo} with invoice details ready to send.`
+                    );
+                  }}
                   className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <MessageCircle className="w-4 h-4" aria-hidden="true" />
                   Share via WhatsApp
-                </button>
+                </a>
               ) : (
                 <a
                   href={buildWhatsAppChatUrl(invoiceSnapshot.customerMobileNo)}
@@ -1128,18 +1135,25 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             <p className="mt-2.5 w-full max-w-[340px] text-center text-[11px] text-slate-500 print:hidden">
               {shareNote ||
                 (canNativeFileShare
-                  ? 'Shares the invoice image via your phone share sheet. You can also open the customer chat directly.'
+                  ? `Opens ${invoiceSnapshot.customerMobileNo}'s WhatsApp chat directly with the bill ready to send.`
                   : 'Copies the invoice image & opens this customer’s WhatsApp chat — press Ctrl+V to attach and send.')}
             </p>
-            {canNativeFileShare && (
+            {canNativeFileShare ? (
+              <button
+                type="button"
+                onClick={handleMobileShareWhatsApp}
+                className="mt-1.5 text-[11px] font-medium text-emerald-700 hover:underline cursor-pointer print:hidden"
+              >
+                Share receipt image instead (pick contact manually)
+              </button>
+            ) : (
               <a
-                href={buildWhatsAppChatUrl(invoiceSnapshot.customerMobileNo)}
+                href={buildWhatsAppChatWithTextUrl(invoiceSnapshot)}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleShareWhatsApp}
                 className="mt-1.5 text-[11px] font-medium text-emerald-700 hover:underline print:hidden"
               >
-                Open WhatsApp chat for {invoiceSnapshot.customerMobileNo}
+                Open chat with bill text instead
               </a>
             )}
           </section>
