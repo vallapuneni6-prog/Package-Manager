@@ -417,7 +417,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                 value={legacyTargetId}
                 onChange={(e) => setLegacyTargetId(e.target.value)}
                 aria-label="Target branch for unassigned records"
-                className="px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer"
+                className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer"
               >
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>

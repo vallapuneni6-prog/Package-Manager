@@ -205,7 +205,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRoleSwitch('manager')}
-                      className={`py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`py-2 px-2 sm:px-3 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                         preferredRole === 'manager'
                           ? 'bg-white text-naturals-800 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -216,7 +216,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRoleSwitch('owner')}
-                      className={`py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`py-2 px-2 sm:px-3 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                         preferredRole === 'owner'
                           ? 'bg-white text-naturals-800 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -282,7 +282,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                             ? 'e.g. vallapuneni6'
                             : 'e.g. madinaguda'
                         }
-                        className="w-full pl-10 pr-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
+                        className="w-full pl-10 pr-3.5 py-2.5 text-base sm:text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
                       />
                     </div>
                   </div>
@@ -309,7 +309,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         }}
                         autoComplete="current-password"
                         placeholder="Enter password"
-                        className="w-full pl-10 pr-10 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
+                        className="w-full pl-10 pr-10 py-2.5 text-base sm:text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 transition-colors"
                       />
                       <button
                         type="button"

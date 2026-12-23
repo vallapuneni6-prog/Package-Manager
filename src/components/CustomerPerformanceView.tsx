@@ -112,7 +112,7 @@ function buildLastSixMonths(): MonthBucket[] {
   return list;
 }
 
-function getPackageServiceSignature(pkg: SoldPackage): string {
+export function getPackageServiceSignature(pkg: SoldPackage): string {
   return `${pkg.servicesCount}|${pkg.servicesUsedTotal}|${pkg.updatedAt || ''}|${pkg.services.length}`;
 }
 
@@ -808,8 +808,8 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
       </section>
 
       {/* Search & Marketing Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-sm">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
+        <div className="relative w-full lg:flex-1 lg:max-w-sm">
           <Search
             className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
@@ -820,17 +820,17 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by customer name or mobile"
             aria-label="Search customers"
-            className="w-full pl-10 pr-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
+            className="w-full pl-10 pr-3.5 py-2 text-base sm:text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
           {(branches.length > 0 || hasUnassignedPackages) && (
             <select
               value={branchFilter}
               onChange={(e) => setBranchFilter(e.target.value)}
               aria-label="Filter by branch"
-              className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
             >
               <option value="all">All Branches</option>
               {branches.map((b) => (
@@ -848,7 +848,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
             value={activityFilter}
             onChange={(e) => setActivityFilter(e.target.value as ActivityFilter)}
             aria-label="Filter by visit activity"
-            className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Activity</option>
             <option value="has-visits">With Visits (6M)</option>
@@ -860,7 +860,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
             value={sortOption}
             onChange={(e) => setSortOption(e.target.value as SortOption)}
             aria-label="Sort customers"
-            className="px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="most-visits">Most Visits (6M)</option>
             <option value="least-visits">Least Visits (6M)</option>
@@ -878,7 +878,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
                 setSegmentFilter('all');
                 setActivityFilter('all');
               }}
-              className="px-3 py-2 text-xs font-medium text-naturals-700 hover:text-naturals-800 hover:bg-naturals-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="self-start sm:self-auto px-3 py-2 text-xs font-medium text-naturals-700 hover:text-naturals-800 hover:bg-naturals-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Reset
             </button>
@@ -888,8 +888,8 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
 
       {/* 6-Month Customer Performance Matrix */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
             <div className="flex items-center gap-2 text-sm">
               <h2 className="font-display font-semibold text-slate-900">
                 Customer Performance
@@ -942,12 +942,12 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto sm:ml-auto">
             <select
               value={segmentFilter}
               onChange={(e) => setSegmentFilter(e.target.value as SegmentFilter)}
               aria-label="Filter by customer type"
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              className="flex-1 sm:flex-none min-w-0 max-w-full px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
             >
               <option value="all">All Customers</option>
               <option value="package-any">Package Customers</option>
@@ -1000,7 +1000,7 @@ export const CustomerPerformanceView: React.FC<CustomerPerformanceViewProps> = (
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {filteredAndSortedRows.map((row) => (
                     <tr key={row.customerKey} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 font-medium text-slate-900">
+                      <td className="py-3 px-4 font-medium text-slate-900 break-words">
                         {row.customerName}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">

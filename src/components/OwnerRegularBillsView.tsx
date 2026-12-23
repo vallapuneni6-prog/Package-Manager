@@ -409,8 +409,8 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
       </section>
 
       {/* Search & Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-sm">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
+        <div className="relative w-full lg:flex-1 lg:max-w-sm">
           <Search
             className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
@@ -421,17 +421,17 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by customer, mobile, or bill no"
             aria-label="Search regular bills"
-            className="w-full pl-10 pr-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
+            className="w-full pl-10 pr-3.5 py-2 text-base sm:text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
           {branches.length > 0 && (
             <select
               value={branchFilter}
               onChange={(e) => setBranchFilter(e.target.value)}
               aria-label="Filter by branch"
-              className="flex-1 sm:flex-none min-w-0 px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
             >
               <option value="all">All Branches</option>
               {branches.map((b) => (
@@ -446,7 +446,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
           <div
             role="group"
             aria-label="Filter regular bills list period"
-            className="lg:hidden inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs shrink-0"
+            className="lg:hidden w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
           >
             {(
               [
@@ -461,7 +461,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                   type="button"
                   onClick={() => setMobilePeriodFilter(opt.id)}
                   aria-pressed={isSelected}
-                  className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                  className={`px-2 sm:px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap text-center cursor-pointer tabular-nums ${
                     isSelected
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -533,7 +533,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
 
       {/* Regular Bills Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           {/* Mobile Header */}
           <div className="lg:hidden">
             <h2 className="font-display text-sm font-semibold text-slate-900">
@@ -619,7 +619,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {filteredInvoices.map((inv) => (
                     <tr key={inv.id} className="hover:bg-slate-50/90 transition-colors">
-                      <td className="py-3 px-4 font-medium text-slate-900">
+                      <td className="py-3 px-4 font-medium text-slate-900 break-words">
                         {inv.customerName}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">

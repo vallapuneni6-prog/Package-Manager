@@ -16,6 +16,7 @@ import { BranchesView } from './components/BranchesView';
 import {
   CachedPackageServicesEntry,
   CustomerPerformanceView,
+  getPackageServiceSignature,
 } from './components/CustomerPerformanceView';
 import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
@@ -43,6 +44,7 @@ import {
   deleteOwnerInFirestore,
   deleteRegularInvoiceInFirestore,
   deleteSoldPackageInFirestore,
+  fetchSoldPackageServices,
   importSoldPackagesInFirestore,
   OwnerUpdateRegularInvoiceInput,
   OwnerUpdateSoldPackageInput,
@@ -72,6 +74,7 @@ import {
   getTodayDateInputValue,
   ImportedPackageInput,
   InvoiceRenumberPlanItem,
+  isInitialPackageService,
   parseDateToYmd,
 } from './data/salonStore';
 import {
@@ -131,6 +134,18 @@ export default function App() {
   const packageServicesCacheRef = useRef<Map<string, CachedPackageServicesEntry>>(
     new Map()
   );
+  const inFlightServiceSigsRef = useRef<Map<string, string>>(new Map());
+  const [servicesCacheVersion, setServicesCacheVersion] = useState(0);
+  const [todayYmd, setTodayYmd] = useState<string>(() => getTodayDateInputValue());
+
+  useEffect(() => {
+    const syncToday = () => {
+      const next = getTodayDateInputValue();
+      setTodayYmd((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener('focus', syncToday);
+    return () => window.removeEventListener('focus', syncToday);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -143,6 +158,8 @@ export default function App() {
 
   useEffect(() => {
     packageServicesCacheRef.current.clear();
+    inFlightServiceSigsRef.current.clear();
+    setServicesCacheVersion((v) => v + 1);
   }, [firebaseUser?.uid]);
 
   if (syncError) {
@@ -321,6 +338,90 @@ export default function App() {
     };
   }, [isAuthorized, isOwnerUser, isSuperOwner, managerBranchScope]);
 
+  // Hydrate service subcollections for current month/today (and selected month/year)
+  // into the shared cache so Owner footer "USED" matches Manager Dashboard without extra reads
+  useEffect(() => {
+    if (!isAuthorized || !isOwnerUser || db.soldPackages.length === 0) return;
+
+    const currentMonthPrefix = todayYmd.slice(0, 7);
+    const hasCustomPeriod =
+      ownerSelectedMonth !== 'all' || ownerSelectedYear !== 'all';
+
+    const matchesHydrationWindow = (ymd: string | null): boolean => {
+      if (!ymd) return false;
+      if (ymd.startsWith(currentMonthPrefix)) return true;
+      if (!hasCustomPeriod) return false;
+      if (
+        ownerSelectedYear !== 'all' &&
+        Number(ymd.slice(0, 4)) !== Number(ownerSelectedYear)
+      ) {
+        return false;
+      }
+      if (
+        ownerSelectedMonth !== 'all' &&
+        Number(ymd.slice(5, 7)) !== Number(ownerSelectedMonth)
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const toFetch = db.soldPackages.filter((pkg) => {
+      if (pkg.servicesCount <= 0 && pkg.servicesUsedTotal <= 0) return false;
+      const assignedYmd = parseDateToYmd(pkg.assignedAt);
+      const updatedYmd = pkg.updatedAt ? parseDateToYmd(pkg.updatedAt) : null;
+      if (!matchesHydrationWindow(assignedYmd) && !matchesHydrationWindow(updatedYmd)) {
+        return false;
+      }
+      const sig = getPackageServiceSignature(pkg);
+      const cached = packageServicesCacheRef.current.get(pkg.id);
+      if (cached && cached.sig === sig) return false;
+      if (pkg.services.length > 0 && pkg.services.length >= pkg.servicesCount) {
+        packageServicesCacheRef.current.set(pkg.id, { sig, services: pkg.services });
+        return false;
+      }
+      if (inFlightServiceSigsRef.current.get(pkg.id) === sig) return false;
+      return true;
+    });
+
+    if (toFetch.length === 0) return;
+
+    let cancelled = false;
+    toFetch.forEach((pkg) => {
+      const sig = getPackageServiceSignature(pkg);
+      inFlightServiceSigsRef.current.set(pkg.id, sig);
+      fetchSoldPackageServices(pkg.id)
+        .then((items) => {
+          if (inFlightServiceSigsRef.current.get(pkg.id) === sig) {
+            inFlightServiceSigsRef.current.delete(pkg.id);
+          }
+          if (items.length > 0 || pkg.servicesCount === 0) {
+            packageServicesCacheRef.current.set(pkg.id, { sig, services: items });
+          }
+          if (!cancelled) {
+            setServicesCacheVersion((v) => v + 1);
+          }
+        })
+        .catch((err) => {
+          if (inFlightServiceSigsRef.current.get(pkg.id) === sig) {
+            inFlightServiceSigsRef.current.delete(pkg.id);
+          }
+          console.error('Failed to load service items for package:', pkg.id, err);
+        });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isAuthorized,
+    isOwnerUser,
+    db.soldPackages,
+    todayYmd,
+    ownerSelectedMonth,
+    ownerSelectedYear,
+  ]);
+
   const ownerActiveBranchLabel = useMemo(() => {
     if (ownerBranchFilter === 'all') return 'All Branches';
     if (ownerBranchFilter === '__unassigned__') return 'Unassigned (Legacy)';
@@ -328,7 +429,7 @@ export default function App() {
   }, [ownerBranchFilter, db.branches]);
 
   const ownerFooterStats = useMemo(() => {
-    const todayYmd = getTodayDateInputValue();
+    void servicesCacheVersion;
     const defaultYear = Number(todayYmd.slice(0, 4));
     const defaultMonth = Number(todayYmd.slice(5, 7));
     const isUsingDefaultCurrentMonth =
@@ -369,12 +470,17 @@ export default function App() {
     };
 
     let totalPackagesValue = 0;
-    let pendingServicesValue = 0;
     let totalSoldCount = 0;
     let activePackagesCount = 0;
     let closedPackagesCount = 0;
     let monthPackageRevenue = 0;
+    let monthPackagesCount = 0;
+    let monthServicesUsedValue = 0;
+    let monthServiceEntriesCount = 0;
     let todayPackageRevenue = 0;
+    let todayPackagesCount = 0;
+    let todayServicesUsedValue = 0;
+    let todayServiceEntriesCount = 0;
 
     for (const item of db.soldPackages) {
       if (!matchesBranch(item.branchId)) continue;
@@ -385,7 +491,6 @@ export default function App() {
         totalSoldCount += 1;
         const used = getSoldPackageServicesUsed(item);
         const balance = item.serviceValue - used;
-        pendingServicesValue += Math.max(0, balance);
         if (item.serviceValue > 0 && balance > 0) {
           activePackagesCount += 1;
         } else {
@@ -393,16 +498,57 @@ export default function App() {
         }
       }
 
-      if (matchesRevenuePeriod(assignedYmd)) {
+      const assignedInMonth = matchesRevenuePeriod(assignedYmd);
+      const assignedToday = assignedYmd === todayYmd;
+      if (assignedInMonth) {
         monthPackageRevenue += item.packageValue;
+        monthPackagesCount += 1;
       }
-      if (assignedYmd === todayYmd) {
+      if (assignedToday) {
         todayPackageRevenue += item.packageValue;
+        todayPackagesCount += 1;
+      }
+
+      const cached = packageServicesCacheRef.current.get(item.id)?.services;
+      const srvItems =
+        item.services.length > 0 ? item.services : cached ?? [];
+
+      if (srvItems.length > 0) {
+        for (const srv of srvItems) {
+          const srvDate = parseDateToYmd(srv.date || srv.createdAt || item.assignedAt);
+          const amount = Number(srv.priceInclGst) || 0;
+          if (amount <= 0) continue;
+          const isExistingRedemption = !isInitialPackageService(srv);
+          if (matchesRevenuePeriod(srvDate)) {
+            monthServicesUsedValue += amount;
+            if (isExistingRedemption) {
+              monthServiceEntriesCount += 1;
+            }
+          }
+          if (srvDate === todayYmd) {
+            todayServicesUsedValue += amount;
+            if (isExistingRedemption) {
+              todayServiceEntriesCount += 1;
+            }
+          }
+        }
+      } else if (Number(item.servicesUsedTotal) > 0) {
+        // Fallback before subcollection loads: include value, skip invoice count
+        // because initial services on newly assigned packages are already in PKG count.
+        const fallbackAmount = Number(item.servicesUsedTotal) || 0;
+        if (assignedInMonth) {
+          monthServicesUsedValue += fallbackAmount;
+        }
+        if (assignedToday) {
+          todayServicesUsedValue += fallbackAmount;
+        }
       }
     }
 
     let monthRegularRevenue = 0;
+    let monthRegularCount = 0;
     let todayRegularRevenue = 0;
+    let todayRegularCount = 0;
 
     for (const inv of db.regularInvoices) {
       if (!matchesBranch(inv.branchId)) continue;
@@ -410,9 +556,11 @@ export default function App() {
       const invYmd = parseDateToYmd(inv.date || inv.createdAt);
       if (matchesRevenuePeriod(invYmd)) {
         monthRegularRevenue += amt;
+        monthRegularCount += 1;
       }
       if (invYmd === todayYmd) {
         todayRegularRevenue += amt;
+        todayRegularCount += 1;
       }
     }
 
@@ -432,16 +580,27 @@ export default function App() {
       todayLabel: formatDateShort(`${todayYmd}T12:00:00`),
       monthLabel: periodLabel,
       totalPackagesValue,
-      pendingServicesValue,
       totalSoldCount,
       activePackagesCount,
       closedPackagesCount,
       monthPackageRevenue,
+      monthPackagesCount,
+      monthServicesUsedValue,
+      monthServiceEntriesCount,
       monthRegularRevenue,
+      monthRegularCount,
       monthTotalRevenue: monthPackageRevenue + monthRegularRevenue,
+      monthTotalInvoices:
+        monthPackagesCount + monthServiceEntriesCount + monthRegularCount,
       todayPackageRevenue,
+      todayPackagesCount,
+      todayServicesUsedValue,
+      todayServiceEntriesCount,
       todayRegularRevenue,
+      todayRegularCount,
       todayTotalRevenue: todayPackageRevenue + todayRegularRevenue,
+      todayTotalInvoices:
+        todayPackagesCount + todayServiceEntriesCount + todayRegularCount,
     };
   }, [
     db.soldPackages,
@@ -449,10 +608,12 @@ export default function App() {
     ownerBranchFilter,
     ownerSelectedMonth,
     ownerSelectedYear,
+    todayYmd,
+    servicesCacheVersion,
   ]);
 
   const ownerMobilePeriodStats = useMemo(() => {
-    const todayYmd = getTodayDateInputValue();
+    void servicesCacheVersion;
     const currentMonthPrefix = todayYmd.slice(0, 7);
     const [yr, mo] = currentMonthPrefix.split('-').map(Number);
     const currentMonthLabel =
@@ -477,23 +638,48 @@ export default function App() {
     };
 
     let packagesValue = 0;
-    let pendingServicesValue = 0;
     let totalSoldCount = 0;
     let activePackagesCount = 0;
     let closedPackagesCount = 0;
+    let servicesUsedValue = 0;
+    let serviceEntriesCount = 0;
 
     for (const item of db.soldPackages) {
       if (!matchesBranch(item.branchId)) continue;
-      if (!matchesPeriod(parseDateToYmd(item.assignedAt))) continue;
-      packagesValue += Number(item.packageValue) || 0;
-      totalSoldCount += 1;
-      const used = getSoldPackageServicesUsed(item);
-      const balance = item.serviceValue - used;
-      pendingServicesValue += Math.max(0, balance);
-      if (item.serviceValue > 0 && balance > 0) {
-        activePackagesCount += 1;
-      } else {
-        closedPackagesCount += 1;
+      const assignedInPeriod = matchesPeriod(parseDateToYmd(item.assignedAt));
+      if (assignedInPeriod) {
+        packagesValue += Number(item.packageValue) || 0;
+        totalSoldCount += 1;
+        const used = getSoldPackageServicesUsed(item);
+        const balance = item.serviceValue - used;
+        if (item.serviceValue > 0 && balance > 0) {
+          activePackagesCount += 1;
+        } else {
+          closedPackagesCount += 1;
+        }
+      }
+
+      const cached = packageServicesCacheRef.current.get(item.id)?.services;
+      const srvItems =
+        item.services.length > 0 ? item.services : cached ?? [];
+
+      if (srvItems.length > 0) {
+        for (const srv of srvItems) {
+          const srvDate = parseDateToYmd(srv.date || srv.createdAt || item.assignedAt);
+          if (matchesPeriod(srvDate)) {
+            const amount = Number(srv.priceInclGst) || 0;
+            if (amount > 0) {
+              servicesUsedValue += amount;
+              if (!isInitialPackageService(srv)) {
+                serviceEntriesCount += 1;
+              }
+            }
+          }
+        }
+      } else if (assignedInPeriod && Number(item.servicesUsedTotal) > 0) {
+        // Fallback before subcollection loads: include value, skip invoice count
+        // because initial services on newly assigned packages are already in PKG count.
+        servicesUsedValue += Number(item.servicesUsedTotal) || 0;
       }
     }
 
@@ -516,15 +702,24 @@ export default function App() {
           ? "Today's Summary"
           : `${currentMonthLabel} Summary`,
       packagesValue,
-      pendingServicesValue,
+      servicesUsedValue,
+      serviceEntriesCount,
       totalSoldCount,
       activePackagesCount,
       closedPackagesCount,
       regularTotal,
       regularCount,
       totalRevenue: packagesValue + regularTotal,
+      totalInvoiceCount: totalSoldCount + serviceEntriesCount + regularCount,
     };
-  }, [db.soldPackages, db.regularInvoices, ownerBranchFilter, ownerMobilePeriodFilter]);
+  }, [
+    db.soldPackages,
+    db.regularInvoices,
+    ownerBranchFilter,
+    ownerMobilePeriodFilter,
+    todayYmd,
+    servicesCacheVersion,
+  ]);
 
   const handleLogout = async () => {
     setSelectedHistoryPackage(null);
@@ -963,7 +1158,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#f6f4ec] flex">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#f6f4ec] flex">
       {/* Desktop Sidebar (240px) */}
       <aside className="hidden lg:block w-60 shrink-0 border-r border-naturals-900 sticky top-0 h-screen">
         {sidebarContent}
@@ -1023,14 +1218,14 @@ export default function App() {
                     type="button"
                     onClick={() => setActiveTab(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 py-2.5 px-1 sm:px-2 text-[11px] sm:text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                       isActive
                         ? 'border-[#e09f3e] text-[#335c67] bg-[#fff3b0]/45'
                         : 'border-transparent text-[#5d6b70] hover:text-[#335c67]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{mobileLabel}</span>
+                    <span className="truncate">{mobileLabel}</span>
                   </button>
                 );
               })}
@@ -1067,7 +1262,7 @@ export default function App() {
         </header>
 
         {/* Main Workspace */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 max-w-[1400px] w-full mx-auto">
           {toastMessage && (
             <div
               role="status"
@@ -1201,36 +1396,36 @@ export default function App() {
               >
                 {useSyncedPeriodFooter ? (
                   <>
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                        Pkgs
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        PKG({ownerMobilePeriodStats.totalSoldCount})
                       </span>
                       <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
                         {formatCurrency(ownerMobilePeriodStats.packagesValue)}
                       </span>
                     </div>
 
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                        Pending
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        USED({ownerMobilePeriodStats.serviceEntriesCount})
                       </span>
                       <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
-                        {formatCurrency(ownerMobilePeriodStats.pendingServicesValue)}
+                        {formatCurrency(ownerMobilePeriodStats.servicesUsedValue)}
                       </span>
                     </div>
 
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-                      <span className="text-[10px] font-medium uppercase tracking-wide text-emerald-700 leading-tight">
-                        Reg
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-emerald-700 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        REG({ownerMobilePeriodStats.regularCount})
                       </span>
                       <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums truncate max-w-full mt-0.5">
                         {formatCurrency(ownerMobilePeriodStats.regularTotal)}
                       </span>
                     </div>
 
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-700 leading-tight">
-                        Total
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
+                      <span className="text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-tight sm:tracking-wide text-sky-700 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        TOTAL({ownerMobilePeriodStats.totalInvoiceCount})
                       </span>
                       <span className="text-xs font-mono font-bold text-sky-800 tabular-nums truncate max-w-full mt-0.5">
                         {formatCurrency(ownerMobilePeriodStats.totalRevenue)}
@@ -1239,36 +1434,36 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                        Pkgs
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        PKG({ownerFooterStats.totalSoldCount})
                       </span>
                       <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
                         {formatCurrency(ownerFooterStats.totalPackagesValue)}
                       </span>
                     </div>
 
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-                      <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                        Pending
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        USED({ownerFooterStats.monthServiceEntriesCount})
                       </span>
                       <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
-                        {formatCurrency(ownerFooterStats.pendingServicesValue)}
+                        {formatCurrency(ownerFooterStats.monthServicesUsedValue)}
                       </span>
                     </div>
 
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-                      <span className="text-[10px] font-medium uppercase tracking-wide text-emerald-700 leading-tight">
-                        Month
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+                      <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-emerald-700 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        MONTH({ownerFooterStats.monthTotalInvoices})
                       </span>
                       <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums truncate max-w-full mt-0.5">
                         {formatCurrency(ownerFooterStats.monthTotalRevenue)}
                       </span>
                     </div>
 
-                    <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-700 leading-tight">
-                        Today
+                    <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0 bg-sky-50/70">
+                      <span className="text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-tight sm:tracking-wide text-sky-700 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                        TODAY({ownerFooterStats.todayTotalInvoices})
                       </span>
                       <span className="text-xs font-mono font-bold text-sky-800 tabular-nums truncate max-w-full mt-0.5">
                         {formatCurrency(ownerFooterStats.todayTotalRevenue)}
@@ -1336,16 +1531,16 @@ export default function App() {
 
                       <div className="bg-white p-4 flex flex-col justify-between gap-1">
                         <span className="text-xs font-medium text-slate-500">
-                          Pending Services Value
+                          Total Services Used
                         </span>
                         <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
-                          {formatCurrency(ownerMobilePeriodStats.pendingServicesValue)}
+                          {formatCurrency(ownerMobilePeriodStats.servicesUsedValue)}
                         </span>
                         <span className="text-[11px] text-slate-500 tabular-nums">
-                          {ownerMobilePeriodStats.activePackagesCount} active{' '}
-                          {ownerMobilePeriodStats.activePackagesCount === 1
-                            ? 'package'
-                            : 'packages'}
+                          {ownerMobilePeriodStats.serviceEntriesCount} existing{' '}
+                          {ownerMobilePeriodStats.serviceEntriesCount === 1
+                            ? 'redemption'
+                            : 'redemptions'}
                         </span>
                       </div>
 
@@ -1371,7 +1566,10 @@ export default function App() {
                           {formatCurrency(ownerMobilePeriodStats.totalRevenue)}
                         </span>
                         <span className="text-[11px] text-sky-700 tabular-nums">
-                          Packages + Regular
+                          {ownerMobilePeriodStats.totalInvoiceCount} invoices (
+                          {ownerMobilePeriodStats.totalSoldCount} pkg +{' '}
+                          {ownerMobilePeriodStats.serviceEntriesCount} used +{' '}
+                          {ownerMobilePeriodStats.regularCount} reg)
                         </span>
                       </div>
                     </div>
@@ -1393,16 +1591,16 @@ export default function App() {
 
                       <div className="bg-white p-4 flex flex-col justify-between gap-1">
                         <span className="text-xs font-medium text-slate-500">
-                          Pending Services Value
+                          Total Services Used · {ownerFooterStats.monthLabel}
                         </span>
                         <span className="font-display text-xl font-semibold text-naturals-700 tabular-nums">
-                          {formatCurrency(ownerFooterStats.pendingServicesValue)}
+                          {formatCurrency(ownerFooterStats.monthServicesUsedValue)}
                         </span>
                         <span className="text-[11px] text-slate-500 tabular-nums">
-                          {ownerFooterStats.activePackagesCount} active{' '}
-                          {ownerFooterStats.activePackagesCount === 1
-                            ? 'package'
-                            : 'packages'}
+                          {ownerFooterStats.monthServiceEntriesCount} existing{' '}
+                          {ownerFooterStats.monthServiceEntriesCount === 1
+                            ? 'redemption'
+                            : 'redemptions'}
                         </span>
                       </div>
 
@@ -1414,8 +1612,10 @@ export default function App() {
                           {formatCurrency(ownerFooterStats.monthTotalRevenue)}
                         </span>
                         <span className="text-[11px] text-slate-500 tabular-nums">
-                          Pkg: {formatCurrency(ownerFooterStats.monthPackageRevenue)} + Reg:{' '}
-                          {formatCurrency(ownerFooterStats.monthRegularRevenue)}
+                          {ownerFooterStats.monthTotalInvoices} invoices (
+                          {ownerFooterStats.monthPackagesCount} pkg +{' '}
+                          {ownerFooterStats.monthServiceEntriesCount} used +{' '}
+                          {ownerFooterStats.monthRegularCount} reg)
                         </span>
                       </div>
 
@@ -1427,8 +1627,10 @@ export default function App() {
                           {formatCurrency(ownerFooterStats.todayTotalRevenue)}
                         </span>
                         <span className="text-[11px] text-sky-700 tabular-nums">
-                          Pkg: {formatCurrency(ownerFooterStats.todayPackageRevenue)} + Reg:{' '}
-                          {formatCurrency(ownerFooterStats.todayRegularRevenue)}
+                          {ownerFooterStats.todayTotalInvoices} invoices (
+                          {ownerFooterStats.todayPackagesCount} pkg +{' '}
+                          {ownerFooterStats.todayServiceEntriesCount} used +{' '}
+                          {ownerFooterStats.todayRegularCount} reg)
                         </span>
                       </div>
                     </div>

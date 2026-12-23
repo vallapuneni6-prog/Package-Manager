@@ -46,7 +46,7 @@ export const ThermalInvoiceCard: React.FC<ThermalInvoiceCardProps> = ({
   }, [customLogoSrc, isCustomLogo]);
 
   return (
-    <div className="thermal-receipt-sheet font-thermal w-full max-w-[340px] bg-white border border-slate-300 shadow-sm px-4 py-4 text-black text-[12px] leading-snug">
+    <div className="thermal-receipt-sheet font-thermal w-full max-w-[340px] min-w-0 bg-white border border-slate-300 shadow-sm px-3.5 sm:px-4 py-4 text-black text-[12px] leading-snug break-words">
       {/* Branch Custom Logo or Default Pure Black Naturals Logo + Dynamic Branch Details */}
       <div className="pb-2.5 border-b border-slate-900 text-center space-y-1">
         {!logoFailed && logoSrc ? (
@@ -114,7 +114,7 @@ export const ThermalInvoiceCard: React.FC<ThermalInvoiceCardProps> = ({
             PACKAGE: {invoice.packageName.toUpperCase()}
           </p>
         )}
-        <div className="flex items-center justify-between gap-2 tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 tabular-nums">
           <span>BILL NO: {invoice.receiptNo}</span>
           <span>
             DATE: {formatDateShort(`${invoice.date}T12:00:00`).toUpperCase()}

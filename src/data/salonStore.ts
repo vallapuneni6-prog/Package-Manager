@@ -399,3 +399,18 @@ export function computeInvoiceRenumberPlan(
 
   return { items, missingCodeBranches };
 }
+
+/**
+ * Returns true when a service entry is the initial service recorded while
+ * assigning a new package (so it should count toward Total Service Value
+ * without double-counting an invoice separate from the new package count).
+ */
+export function isInitialPackageService(srv: {
+  serviceName?: string;
+  invoice?: { actionType?: 'assigned' | 'updated' };
+}): boolean {
+  if (srv.invoice?.actionType === 'assigned') return true;
+  if (srv.invoice?.actionType === 'updated') return false;
+  return /^initial services/i.test((srv.serviceName || '').trim());
+}
+

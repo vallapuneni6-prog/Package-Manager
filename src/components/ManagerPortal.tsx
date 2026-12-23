@@ -20,6 +20,7 @@ import {
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
   getTodayDateInputValue,
+  isInitialPackageService,
   normalizeMobile,
   parseDateToYmd,
 } from '../data/salonStore';
@@ -243,14 +244,16 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             const amount = Number(srv.priceInclGst) || 0;
             if (amount > 0) {
               totalServiceValueToday += amount;
-              serviceEntriesCount += 1;
+              if (!isInitialPackageService(srv)) {
+                serviceEntriesCount += 1;
+              }
             }
           }
         }
       } else if (assignedToday && Number(pkg.servicesUsedTotal) > 0) {
-        // Fallback so initial services redeemed on packages sold today count immediately
+        // Fallback so initial services redeemed on packages sold today count in value immediately,
+        // without double-counting an invoice already counted in new packages.
         totalServiceValueToday += Number(pkg.servicesUsedTotal) || 0;
-        serviceEntriesCount += Math.max(1, Number(pkg.servicesCount) || 1);
       }
     }
 
@@ -303,13 +306,16 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             const amount = Number(srv.priceInclGst) || 0;
             if (amount > 0) {
               totalServiceValue += amount;
-              serviceEntriesCount += 1;
+              if (!isInitialPackageService(srv)) {
+                serviceEntriesCount += 1;
+              }
             }
           }
         }
       } else if (assignedThisMonth && Number(pkg.servicesUsedTotal) > 0) {
+        // Fallback before subcollection loads: include value, skip invoice count
+        // because initial services on newly assigned packages are already in PKG count.
         totalServiceValue += Number(pkg.servicesUsedTotal) || 0;
-        serviceEntriesCount += Math.max(1, Number(pkg.servicesCount) || 1);
       }
     }
 
@@ -769,7 +775,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#f6f4ec] flex print:bg-white">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#f6f4ec] flex print:bg-white">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-60 shrink-0 border-r border-naturals-900 sticky top-0 h-screen print:hidden">
         {sidebarContent}
@@ -820,14 +826,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 py-2.5 px-1 sm:px-2 text-[11px] sm:text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'border-[#e09f3e] text-[#335c67] bg-[#fff3b0]/45'
                       : 'border-transparent text-[#5d6b70] hover:text-[#335c67]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </button>
               );
             })}
@@ -858,13 +864,13 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         </header>
 
         {activeTab === 'packages' ? (
-          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 print:hidden">
+          <main className="flex-1 min-w-0 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 print:hidden">
             <section
               aria-label="Current month packages reference table"
               className="bg-white border border-slate-200 rounded-xl overflow-hidden"
             >
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
-                <div>
+              <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 bg-slate-50">
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-semibold text-slate-900">
                     Packages ·{' '}
                     {packagesPeriodFilter === 'today'
@@ -880,7 +886,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 <div
                   role="group"
                   aria-label="Filter packages list period"
-                  className="inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
+                  className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
                 >
                   {(
                     [
@@ -898,7 +904,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                         type="button"
                         onClick={() => setPackagesPeriodFilter(opt.id)}
                         aria-pressed={isSelected}
-                        className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                        className={`px-2 sm:px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap text-center cursor-pointer tabular-nums ${
                           isSelected
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -950,7 +956,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       <tbody className="divide-y divide-slate-200 text-sm">
                         {visiblePackages.map((pkg) => (
                           <tr key={pkg.id} className="hover:bg-slate-50/90 transition-colors">
-                            <td className="py-3 px-4 font-medium text-slate-900">
+                            <td className="py-3 px-4 font-medium text-slate-900 break-words">
                               {pkg.customerName}
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -1052,13 +1058,13 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </section>
           </main>
         ) : activeTab === 'regular-bills' ? (
-          <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 print:hidden">
+          <main className="flex-1 min-w-0 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 lg:py-6 print:hidden">
             <section
               aria-label="Current month regular bills reference table"
               className="bg-white border border-slate-200 rounded-xl overflow-hidden"
             >
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
-                <div>
+              <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 bg-slate-50">
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-semibold text-slate-900">
                     Regular Bills ·{' '}
                     {packagesPeriodFilter === 'today'
@@ -1074,7 +1080,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 <div
                   role="group"
                   aria-label="Filter regular bills list period"
-                  className="inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
+                  className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
                 >
                   {(
                     [
@@ -1092,7 +1098,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                         type="button"
                         onClick={() => setPackagesPeriodFilter(opt.id)}
                         aria-pressed={isSelected}
-                        className={`px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                        className={`px-2 sm:px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap text-center cursor-pointer tabular-nums ${
                           isSelected
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -1144,7 +1150,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       <tbody className="divide-y divide-slate-200 text-sm">
                         {visibleRegularBills.map((inv) => (
                           <tr key={inv.id} className="hover:bg-slate-50/90 transition-colors">
-                            <td className="py-3 px-4 font-medium text-slate-900">
+                            <td className="py-3 px-4 font-medium text-slate-900 break-words">
                               {inv.customerName}
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -1240,7 +1246,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
           </main>
         ) : (
           /* Main Focused Desk Workspace */
-          <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-24 lg:py-10 print:py-0 print:px-0">
+          <main className="flex-1 min-w-0 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 pb-24 lg:py-10 print:py-0 print:px-0">
             {statusBanner && (
           <div
             role="status"
@@ -1285,8 +1291,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 {formatCurrency(todayStats.totalServiceValueToday)}
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                Package deductions · {todayStats.serviceEntriesCount}{' '}
-                {todayStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
+                {todayStats.serviceEntriesCount} existing{' '}
+                {todayStats.serviceEntriesCount === 1 ? 'redemption' : 'redemptions'}
               </span>
             </div>
 
@@ -1376,7 +1382,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             />
 
             {/* Share Invoice via WhatsApp & Return Actions */}
-            <div className="mt-4 w-full max-w-[340px] flex items-center justify-between gap-3 print:hidden">
+            <div className="mt-4 w-full max-w-[340px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 print:hidden">
               {canNativeFileShare ? (
                 <a
                   href={buildWhatsAppChatWithTextUrl(invoiceSnapshot)}
@@ -1387,9 +1393,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       `Opening WhatsApp chat for ${invoiceSnapshot.customerMobileNo} with invoice details ready to send.`
                     );
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   Share via WhatsApp
                 </a>
               ) : (
@@ -1398,9 +1404,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={handleShareWhatsApp}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   Share via WhatsApp
                 </a>
               )}
@@ -1408,7 +1414,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               <button
                 type="button"
                 onClick={handleReturnToSearchHome}
-                className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Done
               </button>
@@ -1449,8 +1455,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               aria-label="All customer packages"
               className="bg-white border border-slate-200 rounded-xl overflow-hidden"
             >
-              <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
-                <div>
+              <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+                <div className="min-w-0">
                   <p className="text-xs font-mono text-slate-500">
                     Mobile {searchedMobile} · {matchingPackages[0].customerName}
                   </p>
@@ -1569,8 +1575,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               aria-label="Selected package details"
               className="bg-white border border-slate-200 rounded-xl overflow-hidden"
             >
-              <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
-                <div>
+              <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
+                <div className="min-w-0">
                   <p className="text-xs font-mono text-slate-500">
                     Selected · {activePackage.receiptNo} ({formatDateShort(activePackage.assignedAt)})
                   </p>
@@ -1592,7 +1598,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
               </div>
 
             {/* 2x2 Package Summary matching attachment */}
-            <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-5 border-b border-slate-200">
+            <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 border-b border-slate-200">
               <div>
                 <p className="text-xs font-medium text-slate-500">Customer Name</p>
                 <p className="text-base font-semibold text-slate-900 mt-1">
@@ -1641,7 +1647,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             </div>
 
             {/* Update Package Form */}
-            <form onSubmit={handleUpdateSubmit} className="p-6 space-y-5">
+            <form onSubmit={handleUpdateSubmit} className="p-4 sm:p-6 space-y-5">
               {updateError && (
                 <div
                   role="alert"
@@ -1727,7 +1733,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         {!invoiceSnapshot && searchedMobile && !activePackage && (
           <section
             aria-label="No package linked"
-            className="mt-6 bg-white border border-slate-200 rounded-xl p-8 text-center print:hidden"
+            className="mt-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-8 text-center print:hidden"
           >
             <p className="text-xs font-mono text-slate-500">Mobile {searchedMobile}</p>
             <h2 className="font-display text-lg font-semibold text-slate-900 mt-1">
@@ -1807,36 +1813,40 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             }
             className="w-full grid grid-cols-4 divide-x divide-slate-200 text-center cursor-pointer active:bg-slate-50 transition-colors"
           >
-            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                Pkg
+            <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+              <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                PKG({footerStats.newPackagesCount})
               </span>
               <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
                 {formatCurrency(footerStats.totalPackageValue)}
               </span>
             </div>
 
-            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                Used
+            <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+              <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                USED({footerStats.serviceEntriesCount})
               </span>
               <span className="text-xs font-mono font-semibold text-naturals-700 tabular-nums truncate max-w-full mt-0.5">
                 {formatCurrency(footerStats.totalServiceValue)}
               </span>
             </div>
 
-            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0">
-              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-                Reg
+            <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0">
+              <span className="text-[9.5px] sm:text-[10px] font-medium uppercase tracking-tight sm:tracking-wide text-slate-500 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                REG({footerStats.regularBillsCount})
               </span>
               <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate max-w-full mt-0.5">
                 {formatCurrency(footerStats.regularBillsTotal)}
               </span>
             </div>
 
-            <div className="py-2.5 px-1 flex flex-col items-center justify-center min-w-0 bg-naturals-50/80">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-naturals-800 leading-tight">
-                Total
+            <div className="py-2.5 px-0.5 sm:px-1 flex flex-col items-center justify-center min-w-0 bg-naturals-50/80">
+              <span className="text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-tight sm:tracking-wide text-naturals-800 leading-tight whitespace-nowrap truncate max-w-full tabular-nums">
+                TOTAL(
+                {footerStats.newPackagesCount +
+                  footerStats.serviceEntriesCount +
+                  footerStats.regularBillsCount}
+                )
               </span>
               <span className="text-xs font-mono font-bold text-naturals-900 tabular-nums truncate max-w-full mt-0.5">
                 {formatCurrency(footerStats.totalSale)}
@@ -1912,8 +1922,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   {formatCurrency(footerStats.totalServiceValue)}
                 </span>
                 <span className="text-[11px] text-slate-500 tabular-nums">
-                  {footerStats.serviceEntriesCount}{' '}
-                  {footerStats.serviceEntriesCount === 1 ? 'visit' : 'visits'}
+                  {footerStats.serviceEntriesCount} existing{' '}
+                  {footerStats.serviceEntriesCount === 1 ? 'redemption' : 'redemptions'}
                 </span>
               </div>
 
@@ -1937,8 +1947,13 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 <span className="font-display text-xl font-semibold text-naturals-900 tabular-nums">
                   {formatCurrency(footerStats.totalSale)}
                 </span>
-                <span className="text-[11px] text-naturals-700">
-                  Packages + Regular
+                <span className="text-[11px] text-naturals-700 tabular-nums">
+                  {footerStats.newPackagesCount +
+                    footerStats.serviceEntriesCount +
+                    footerStats.regularBillsCount}{' '}
+                  invoices ({footerStats.newPackagesCount} pkg +{' '}
+                  {footerStats.serviceEntriesCount} used + {footerStats.regularBillsCount}{' '}
+                  reg)
                 </span>
               </div>
             </div>
