@@ -3,6 +3,7 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
+  History,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -22,6 +23,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
 import { ManagersView } from './components/ManagersView';
 import { OwnerDashboardView } from './components/OwnerDashboardView';
+import { OwnerInvoiceHistoryView } from './components/OwnerInvoiceHistoryView';
 import { OwnerRegularBillsView } from './components/OwnerRegularBillsView';
 import { OwnersView } from './components/OwnersView';
 import { ServiceHistoryModal } from './components/ServiceHistoryModal';
@@ -124,6 +126,7 @@ export default function App() {
   const [ownerBranchFilter, setOwnerBranchFilter] = useState<string>('all');
   const [ownerSelectedMonth, setOwnerSelectedMonth] = useState<string>('all');
   const [ownerSelectedYear, setOwnerSelectedYear] = useState<string>('all');
+  const [ownerSelectedDate, setOwnerSelectedDate] = useState<string>('');
   const [ownerMobilePeriodFilter, setOwnerMobilePeriodFilter] = useState<'today' | 'month'>(
     'today'
   );
@@ -135,8 +138,16 @@ export default function App() {
     new Map()
   );
   const inFlightServiceSigsRef = useRef<Map<string, string>>(new Map());
+  const isMountedRef = useRef(true);
   const [servicesCacheVersion, setServicesCacheVersion] = useState(0);
   const [todayYmd, setTodayYmd] = useState<string>(() => getTodayDateInputValue());
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const syncToday = () => {
@@ -349,6 +360,7 @@ export default function App() {
 
     const matchesHydrationWindow = (ymd: string | null): boolean => {
       if (!ymd) return false;
+      if (ownerSelectedDate && ymd === ownerSelectedDate) return true;
       if (ymd.startsWith(currentMonthPrefix)) return true;
       if (!hasCustomPeriod) return false;
       if (
@@ -386,7 +398,6 @@ export default function App() {
 
     if (toFetch.length === 0) return;
 
-    let cancelled = false;
     toFetch.forEach((pkg) => {
       const sig = getPackageServiceSignature(pkg);
       inFlightServiceSigsRef.current.set(pkg.id, sig);
@@ -398,7 +409,7 @@ export default function App() {
           if (items.length > 0 || pkg.servicesCount === 0) {
             packageServicesCacheRef.current.set(pkg.id, { sig, services: items });
           }
-          if (!cancelled) {
+          if (isMountedRef.current) {
             setServicesCacheVersion((v) => v + 1);
           }
         })
@@ -409,15 +420,12 @@ export default function App() {
           console.error('Failed to load service items for package:', pkg.id, err);
         });
     });
-
-    return () => {
-      cancelled = true;
-    };
   }, [
     isAuthorized,
     isOwnerUser,
     db.soldPackages,
     todayYmd,
+    ownerSelectedDate,
     ownerSelectedMonth,
     ownerSelectedYear,
   ]);
@@ -632,6 +640,7 @@ export default function App() {
 
     const matchesPeriod = (ymd: string | null): boolean => {
       if (!ymd) return false;
+      if (ownerSelectedDate) return ymd === ownerSelectedDate;
       return ownerMobilePeriodFilter === 'today'
         ? ymd === todayYmd
         : ymd.startsWith(currentMonthPrefix);
@@ -692,15 +701,21 @@ export default function App() {
       regularCount += 1;
     }
 
+    const selectedDateLabel = ownerSelectedDate
+      ? formatDateShort(`${ownerSelectedDate}T12:00:00`)
+      : '';
+
     return {
-      periodLabel:
-        ownerMobilePeriodFilter === 'today'
-          ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
-          : currentMonthLabel,
-      shortPeriodTitle:
-        ownerMobilePeriodFilter === 'today'
-          ? "Today's Summary"
-          : `${currentMonthLabel} Summary`,
+      periodLabel: ownerSelectedDate
+        ? `Date: ${selectedDateLabel}`
+        : ownerMobilePeriodFilter === 'today'
+        ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
+        : currentMonthLabel,
+      shortPeriodTitle: ownerSelectedDate
+        ? `${selectedDateLabel} Summary`
+        : ownerMobilePeriodFilter === 'today'
+        ? "Today's Summary"
+        : `${currentMonthLabel} Summary`,
       packagesValue,
       servicesUsedValue,
       serviceEntriesCount,
@@ -716,6 +731,7 @@ export default function App() {
     db.soldPackages,
     db.regularInvoices,
     ownerBranchFilter,
+    ownerSelectedDate,
     ownerMobilePeriodFilter,
     todayYmd,
     servicesCacheVersion,
@@ -726,6 +742,7 @@ export default function App() {
     setOwnerBranchFilter('all');
     setOwnerSelectedMonth('all');
     setOwnerSelectedYear('all');
+    setOwnerSelectedDate('');
     setOwnerMobilePeriodFilter('today');
     if (USE_LOCAL_MOCK_DATA) {
       await signOutLocalDemo();
@@ -1082,6 +1099,7 @@ export default function App() {
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'invoice-history', label: 'Invoice History', icon: History },
     { id: 'regular-bills', label: 'Regular Bills', icon: ReceiptText },
     { id: 'customer-performance', label: 'Customer Performance', icon: BarChart3 },
     { id: 'branches', label: 'Branches', icon: Building2 },
@@ -1198,12 +1216,13 @@ export default function App() {
           </div>
           <nav
             aria-label="Owner mobile navigation"
-            className="grid grid-cols-3 bg-white border-b border-slate-200"
+            className="grid grid-cols-4 bg-white border-b border-slate-200"
           >
             {navItems
               .filter(
                 (item) =>
                   item.id === 'dashboard' ||
+                  item.id === 'invoice-history' ||
                   item.id === 'regular-bills' ||
                   item.id === 'customer-performance'
               )
@@ -1211,21 +1230,27 @@ export default function App() {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 const mobileLabel =
-                  item.id === 'customer-performance' ? 'Performance' : item.label;
+                  item.id === 'invoice-history'
+                    ? 'Invoices'
+                    : item.id === 'regular-bills'
+                    ? 'Regular'
+                    : item.id === 'customer-performance'
+                    ? 'Perf.'
+                    : item.label;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 py-2.5 px-1 sm:px-2 text-[11px] sm:text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 py-2 px-1 sm:px-2 text-[10px] sm:text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                       isActive
                         ? 'border-[#e09f3e] text-[#335c67] bg-[#fff3b0]/45'
                         : 'border-transparent text-[#5d6b70] hover:text-[#335c67]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{mobileLabel}</span>
+                    <span className="truncate max-w-full">{mobileLabel}</span>
                   </button>
                 );
               })}
@@ -1242,6 +1267,8 @@ export default function App() {
             <h1 className="font-display font-semibold text-white truncate">
               {activeTab === 'dashboard'
                 ? 'Dashboard'
+                : activeTab === 'invoice-history'
+                ? 'Invoice History'
                 : activeTab === 'regular-bills'
                 ? 'Regular Bills'
                 : activeTab === 'customer-performance'
@@ -1301,6 +1328,8 @@ export default function App() {
               canCrud={canCrud}
               branchFilter={ownerBranchFilter}
               onBranchFilterChange={setOwnerBranchFilter}
+              selectedDate={ownerSelectedDate}
+              onSelectedDateChange={setOwnerSelectedDate}
               mobilePeriodFilter={ownerMobilePeriodFilter}
               onMobilePeriodFilterChange={setOwnerMobilePeriodFilter}
               isMobileViewport={isMobileViewport}
@@ -1342,10 +1371,9 @@ export default function App() {
               onCreateManager={handleCreateManager}
               onUpdateManagerBranch={handleUpdateManagerBranch}
             />
-          ) : (
-            <OwnerDashboardView
+          ) : activeTab === 'invoice-history' ? (
+            <OwnerInvoiceHistoryView
               soldPackages={db.soldPackages}
-              regularInvoices={db.regularInvoices}
               managers={db.managers}
               owners={db.owners}
               branches={db.branches}
@@ -1356,6 +1384,8 @@ export default function App() {
               onSelectedMonthChange={setOwnerSelectedMonth}
               selectedYear={ownerSelectedYear}
               onSelectedYearChange={setOwnerSelectedYear}
+              selectedDate={ownerSelectedDate}
+              onSelectedDateChange={setOwnerSelectedDate}
               mobilePeriodFilter={ownerMobilePeriodFilter}
               onMobilePeriodFilterChange={setOwnerMobilePeriodFilter}
               isMobileViewport={isMobileViewport}
@@ -1363,6 +1393,23 @@ export default function App() {
               onImportPackages={handleImportPackages}
               onUpdatePackage={handleOwnerUpdatePackage}
               onDeletePackage={handleOwnerDeletePackage}
+            />
+          ) : (
+            <OwnerDashboardView
+              soldPackages={db.soldPackages}
+              regularInvoices={db.regularInvoices}
+              branches={db.branches}
+              selectedMonth={ownerSelectedMonth}
+              onSelectedMonthChange={setOwnerSelectedMonth}
+              selectedYear={ownerSelectedYear}
+              onSelectedYearChange={setOwnerSelectedYear}
+              selectedDate={ownerSelectedDate}
+              onSelectedDateChange={setOwnerSelectedDate}
+              onClearFilters={() => {
+                setOwnerSelectedMonth('all');
+                setOwnerSelectedYear('all');
+                setOwnerSelectedDate('');
+              }}
             />
           )}
         </main>
@@ -1380,7 +1427,9 @@ export default function App() {
       {/* Sticky Mobile Footer Totals Bar (shown across all Owner tabs) */}
       {(() => {
         const useSyncedPeriodFooter =
-          activeTab === 'dashboard' || activeTab === 'regular-bills';
+          activeTab === 'dashboard' ||
+          activeTab === 'invoice-history' ||
+          activeTab === 'regular-bills';
 
         return (
           <>

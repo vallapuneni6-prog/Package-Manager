@@ -19,6 +19,7 @@ import {
   SalonBranch,
 } from '../types/salon';
 import { ThermalInvoiceData } from '../utils/thermalInvoicePdf';
+import { DateFilterButton } from './DateFilterButton';
 import { DateInputDDMMYY } from './DateInputDDMMYY';
 import { SavedInvoiceModal } from './SavedInvoiceModal';
 
@@ -31,6 +32,8 @@ interface OwnerRegularBillsViewProps {
   canCrud: boolean;
   branchFilter?: string;
   onBranchFilterChange?: (branchId: string) => void;
+  selectedDate?: string;
+  onSelectedDateChange?: (dateYmd: string) => void;
   mobilePeriodFilter?: 'today' | 'month';
   onMobilePeriodFilterChange?: (period: 'today' | 'month') => void;
   isMobileViewport?: boolean;
@@ -75,6 +78,8 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
   canCrud,
   branchFilter: controlledBranchFilter,
   onBranchFilterChange,
+  selectedDate: controlledSelectedDate,
+  onSelectedDateChange,
   mobilePeriodFilter: controlledMobilePeriodFilter,
   onMobilePeriodFilterChange,
   isMobileViewport = false,
@@ -83,11 +88,14 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
+  const [localSelectedDate, setLocalSelectedDate] = useState<string>('');
   const [localMobilePeriodFilter, setLocalMobilePeriodFilter] = useState<'today' | 'month'>(
     'today'
   );
   const branchFilter = controlledBranchFilter ?? localBranchFilter;
   const setBranchFilter = onBranchFilterChange ?? setLocalBranchFilter;
+  const selectedDate = controlledSelectedDate ?? localSelectedDate;
+  const setSelectedDate = onSelectedDateChange ?? setLocalSelectedDate;
   const mobilePeriodFilter = controlledMobilePeriodFilter ?? localMobilePeriodFilter;
   const setMobilePeriodFilter =
     onMobilePeriodFilterChange ?? setLocalMobilePeriodFilter;
@@ -159,11 +167,18 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
     return { todayCount, monthCount };
   }, [branchScopedInvoices, todayYmd, currentMonthPrefix]);
 
+  const selectedDateLabel = useMemo(
+    () => (selectedDate ? formatDateShort(`${selectedDate}T12:00:00`) : ''),
+    [selectedDate]
+  );
+
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = branchScopedInvoices.filter((inv) => {
       const ymd = parseDateToYmd(inv.date || inv.createdAt) || '';
-      if (isMobileViewport) {
+      if (selectedDate) {
+        if (ymd !== selectedDate) return false;
+      } else if (isMobileViewport) {
         if (mobilePeriodFilter === 'today') {
           if (ymd !== todayYmd) return false;
         } else if (!ymd.startsWith(currentMonthPrefix)) {
@@ -203,6 +218,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
     });
   }, [
     branchScopedInvoices,
+    selectedDate,
     isMobileViewport,
     mobilePeriodFilter,
     todayYmd,
@@ -362,6 +378,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
   const hasFilters =
     searchQuery.trim() !== '' ||
     branchFilter !== 'all' ||
+    selectedDate !== '' ||
     selectedMonth !== 'all' ||
     selectedYear !== 'all';
 
@@ -426,21 +443,35 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
         </div>
 
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
-          {branches.length > 0 && (
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              aria-label="Filter by branch"
-              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
-            >
-              <option value="all">All Branches</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center sm:gap-2.5">
+            {branches.length > 0 && (
+              <select
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                aria-label="Filter by branch"
+                className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+              >
+                <option value="all">All Branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <DateFilterButton
+              value={selectedDate}
+              onChange={(nextYmd) => {
+                setSelectedDate(nextYmd);
+                if (nextYmd) {
+                  setSelectedMonth('all');
+                  setSelectedYear('all');
+                }
+              }}
+              ariaLabel="Filter regular bills by date"
+            />
+          </div>
 
           {/* Mobile Today / This Month Toggle */}
           <div
@@ -454,12 +485,15 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                 { id: 'month', label: `This Month (${mobileCounts.monthCount})` },
               ] as const
             ).map((opt) => {
-              const isSelected = mobilePeriodFilter === opt.id;
+              const isSelected = !selectedDate && mobilePeriodFilter === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => setMobilePeriodFilter(opt.id)}
+                  onClick={() => {
+                    setSelectedDate('');
+                    setMobilePeriodFilter(opt.id);
+                  }}
                   aria-pressed={isSelected}
                   className={`px-2 sm:px-2.5 py-1.5 font-medium rounded-md transition-colors whitespace-nowrap text-center cursor-pointer tabular-nums ${
                     isSelected
@@ -475,7 +509,10 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
 
           <select
             value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
+            onChange={(e) => {
+              setSelectedMonth(e.target.value);
+              if (selectedDate) setSelectedDate('');
+            }}
             aria-label="Filter by month"
             className="hidden lg:block px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
@@ -489,7 +526,10 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
 
           <select
             value={selectedYear}
-            onChange={(e) => setSelectedYear(e.target.value)}
+            onChange={(e) => {
+              setSelectedYear(e.target.value);
+              if (selectedDate) setSelectedDate('');
+            }}
             aria-label="Filter by year"
             className="hidden lg:block px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
@@ -520,6 +560,7 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
               onClick={() => {
                 setSearchQuery('');
                 setBranchFilter('all');
+                setSelectedDate('');
                 setSelectedMonth('all');
                 setSelectedYear('all');
               }}
@@ -538,7 +579,9 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
           <div className="lg:hidden">
             <h2 className="font-display text-sm font-semibold text-slate-900">
               Regular Bills ·{' '}
-              {mobilePeriodFilter === 'today'
+              {selectedDate
+                ? selectedDateLabel
+                : mobilePeriodFilter === 'today'
                 ? `Today (${formatDateShort(`${todayYmd}T12:00:00`)})`
                 : currentMonthLabel}
             </h2>
@@ -576,14 +619,18 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
         {filteredInvoices.length === 0 ? (
           <div className="py-16 px-6 text-center">
             <p className="text-sm font-medium text-slate-900">
-              {isMobileViewport
+              {selectedDate
+                ? `No regular bills created on ${selectedDateLabel}`
+                : isMobileViewport
                 ? mobilePeriodFilter === 'today'
                   ? 'No regular bills created today yet'
                   : `No regular bills for ${currentMonthLabel} yet`
                 : 'No regular service bills found'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              {isMobileViewport
+              {selectedDate
+                ? 'Choose another date or clear the date filter to view more bills.'
+                : isMobileViewport
                 ? mobilePeriodFilter === 'today'
                   ? 'Regular service bills created today will appear here.'
                   : 'Regular service bills created this month will appear here.'
@@ -591,7 +638,16 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                 ? 'Regular bills created by salon managers will appear here separately from package records.'
                 : 'No regular bills match your current search or filter settings.'}
             </p>
-            {isMobileViewport &&
+            {selectedDate ? (
+              <button
+                type="button"
+                onClick={() => setSelectedDate('')}
+                className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
+              >
+                Clear Date Filter
+              </button>
+            ) : (
+              isMobileViewport &&
               mobilePeriodFilter === 'today' &&
               mobileCounts.monthCount > 0 && (
                 <button
@@ -601,7 +657,8 @@ export const OwnerRegularBillsView: React.FC<OwnerRegularBillsViewProps> = ({
                 >
                   View This Month ({mobileCounts.monthCount})
                 </button>
-              )}
+              )
+            )}
           </div>
         ) : (
           <>

@@ -162,6 +162,7 @@ export interface SalonDatabaseState {
 
 export type OwnerSidebarTab =
   | 'dashboard'
+  | 'invoice-history'
   | 'regular-bills'
   | 'customer-performance'
   | 'branches'
