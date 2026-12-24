@@ -4,9 +4,11 @@ import {
   formatDateShort,
   getSoldPackageServicesUsed,
   getTodayDateInputValue,
+  isInitialPackageService,
   parseDateToYmd,
 } from '../data/salonStore';
 import { RegularInvoice, SalonBranch, SoldPackage } from '../types/salon';
+import { CachedPackageServicesEntry } from './CustomerPerformanceView';
 import { DateFilterButton } from './DateFilterButton';
 
 interface OwnerDashboardViewProps {
@@ -20,6 +22,8 @@ interface OwnerDashboardViewProps {
   selectedDate?: string;
   onSelectedDateChange?: (dateYmd: string) => void;
   onClearFilters?: () => void;
+  servicesCacheRef?: React.MutableRefObject<Map<string, CachedPackageServicesEntry>>;
+  servicesCacheVersion?: number;
 }
 
 const MONTH_OPTIONS = [
@@ -42,10 +46,16 @@ interface BranchMetrics {
   name: string;
   code?: string;
   dailyPackageRevenue: number;
+  dailyPackagesCount: number;
+  dailyUsedCount: number;
   dailyRegularRevenue: number;
+  dailyRegularCount: number;
   dailyTotalRevenue: number;
   monthlyPackageRevenue: number;
+  monthlyPackagesCount: number;
+  monthlyUsedCount: number;
   monthlyRegularRevenue: number;
+  monthlyRegularCount: number;
   monthlyTotalRevenue: number;
   totalPackagesValue: number;
   pendingServicesValue: number;
@@ -60,10 +70,16 @@ function createEmptyMetrics(id: string, name: string, code?: string): BranchMetr
     name,
     code,
     dailyPackageRevenue: 0,
+    dailyPackagesCount: 0,
+    dailyUsedCount: 0,
     dailyRegularRevenue: 0,
+    dailyRegularCount: 0,
     dailyTotalRevenue: 0,
     monthlyPackageRevenue: 0,
+    monthlyPackagesCount: 0,
+    monthlyUsedCount: 0,
     monthlyRegularRevenue: 0,
+    monthlyRegularCount: 0,
     monthlyTotalRevenue: 0,
     totalPackagesValue: 0,
     pendingServicesValue: 0,
@@ -75,10 +91,16 @@ function createEmptyMetrics(id: string, name: string, code?: string): BranchMetr
 
 function addMetricsInto(target: BranchMetrics, source: BranchMetrics) {
   target.dailyPackageRevenue += source.dailyPackageRevenue;
+  target.dailyPackagesCount += source.dailyPackagesCount;
+  target.dailyUsedCount += source.dailyUsedCount;
   target.dailyRegularRevenue += source.dailyRegularRevenue;
+  target.dailyRegularCount += source.dailyRegularCount;
   target.dailyTotalRevenue += source.dailyTotalRevenue;
   target.monthlyPackageRevenue += source.monthlyPackageRevenue;
+  target.monthlyPackagesCount += source.monthlyPackagesCount;
+  target.monthlyUsedCount += source.monthlyUsedCount;
   target.monthlyRegularRevenue += source.monthlyRegularRevenue;
+  target.monthlyRegularCount += source.monthlyRegularCount;
   target.monthlyTotalRevenue += source.monthlyTotalRevenue;
   target.totalPackagesValue += source.totalPackagesValue;
   target.pendingServicesValue += source.pendingServicesValue;
@@ -98,6 +120,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   selectedDate = '',
   onSelectedDateChange,
   onClearFilters,
+  servicesCacheRef,
+  servicesCacheVersion = 0,
 }) => {
   const todayYmd = getTodayDateInputValue();
   const targetDailyYmd = selectedDate || todayYmd;
@@ -143,6 +167,7 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
   }, [selectedDate, activePeriodLabel]);
 
   const { combinedMetrics, branchRows } = useMemo(() => {
+    void servicesCacheVersion;
     const now = new Date();
     const defaultYear = selectedDate ? Number(selectedDate.slice(0, 4)) : now.getFullYear();
     const defaultMonth = selectedDate
@@ -204,10 +229,12 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
 
       if (ymd === targetDailyYmd) {
         bucket.dailyPackageRevenue += pkgValue;
+        bucket.dailyPackagesCount += 1;
         bucket.dailyTotalRevenue += pkgValue;
       }
       if (matchesMonthRevenue(ymd)) {
         bucket.monthlyPackageRevenue += pkgValue;
+        bucket.monthlyPackagesCount += 1;
         bucket.monthlyTotalRevenue += pkgValue;
       }
       if (matchesPackagePeriod(ymd)) {
@@ -222,6 +249,24 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
           bucket.closedCount += 1;
         }
       }
+
+      // Count existing package redemptions only (matches mobile footer USED count rule)
+      const cached = servicesCacheRef?.current.get(item.id)?.services;
+      const srvItems = item.services.length > 0 ? item.services : cached ?? [];
+      if (srvItems.length > 0) {
+        for (const srv of srvItems) {
+          const amount = Number(srv.priceInclGst) || 0;
+          if (amount <= 0) continue;
+          if (isInitialPackageService(srv)) continue;
+          const srvDate = parseDateToYmd(srv.date || srv.createdAt || item.assignedAt);
+          if (srvDate === targetDailyYmd) {
+            bucket.dailyUsedCount += 1;
+          }
+          if (matchesMonthRevenue(srvDate)) {
+            bucket.monthlyUsedCount += 1;
+          }
+        }
+      }
     }
 
     for (const inv of regularInvoices) {
@@ -231,10 +276,12 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
 
       if (ymd === targetDailyYmd) {
         bucket.dailyRegularRevenue += amt;
+        bucket.dailyRegularCount += 1;
         bucket.dailyTotalRevenue += amt;
       }
       if (matchesMonthRevenue(ymd)) {
         bucket.monthlyRegularRevenue += amt;
+        bucket.monthlyRegularCount += 1;
         bucket.monthlyTotalRevenue += amt;
       }
     }
@@ -259,6 +306,8 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     selectedDate,
     selectedMonth,
     selectedYear,
+    servicesCacheRef,
+    servicesCacheVersion,
   ]);
 
   const hasActiveFilters =
@@ -278,92 +327,123 @@ export const OwnerDashboardView: React.FC<OwnerDashboardViewProps> = ({
     ? `Today's Revenue (${targetDailyLabel})`
     : `Revenue (${targetDailyLabel})`;
 
-  const renderMetricRow = (row: BranchMetrics, isSummary = false) => (
-    <div
-      key={row.id}
-      className={`p-4 lg:p-0 lg:grid lg:grid-cols-[minmax(200px,260px)_repeat(4,minmax(0,1fr))] lg:items-stretch lg:divide-x divide-slate-200 ${
-        isSummary ? 'bg-[#fff3b0]/30' : 'bg-white'
-      }`}
-    >
-      {/* Branch Name */}
-      <div className="mb-3 pb-2.5 border-b border-slate-200 lg:mb-0 lg:pb-0 lg:border-b-0 lg:px-5 lg:py-4 flex items-center justify-between lg:flex-col lg:items-start lg:justify-center gap-1 min-w-0">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span
-            className={`font-display text-sm sm:text-[15px] font-semibold leading-snug break-words ${
-              isSummary ? 'text-[#335c67]' : 'text-slate-900'
-            }`}
-          >
-            {row.name}
-          </span>
-          {row.code && (
-            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] font-semibold text-slate-600 shrink-0">
-              {row.code}
+  const renderMetricRow = (row: BranchMetrics, isSummary = false) => {
+    const dailyTotalInvoices =
+      row.dailyPackagesCount + row.dailyUsedCount + row.dailyRegularCount;
+    const monthlyTotalInvoices =
+      row.monthlyPackagesCount + row.monthlyUsedCount + row.monthlyRegularCount;
+
+    return (
+      <div
+        key={row.id}
+        className={`p-4 lg:p-0 lg:grid lg:grid-cols-[minmax(200px,260px)_repeat(4,minmax(0,1fr))] lg:items-stretch lg:divide-x divide-slate-200 ${
+          isSummary ? 'bg-[#fff3b0]/30' : 'bg-white'
+        }`}
+      >
+        {/* Branch Name */}
+        <div className="mb-3 pb-2.5 border-b border-slate-200 lg:mb-0 lg:pb-0 lg:border-b-0 lg:px-5 lg:py-4 flex items-center justify-between lg:flex-col lg:items-start lg:justify-center gap-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span
+              className={`font-display text-sm sm:text-[15px] font-semibold leading-snug break-words ${
+                isSummary ? 'text-[#335c67]' : 'text-slate-900'
+              }`}
+            >
+              {row.name}
             </span>
-          )}
+            {row.code && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] font-semibold text-slate-600 shrink-0">
+                {row.code}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-slate-500 whitespace-nowrap tabular-nums shrink-0">
+            {isSummary
+              ? `${branchRows.length} ${branchRows.length === 1 ? 'branch' : 'branches'}`
+              : `${row.soldCount} sold`}
+          </span>
         </div>
-        <span className="text-[11px] text-slate-500 whitespace-nowrap tabular-nums shrink-0">
-          {isSummary ? `${branchRows.length} ${branchRows.length === 1 ? 'branch' : 'branches'}` : `${row.soldCount} sold`}
-        </span>
+
+        {/* 4 Metrics Grid (2x2 on mobile/tablet, 4 columns on desktop) */}
+        <div className="grid grid-cols-2 gap-3 lg:contents">
+          {/* 1. Today's / Selected Date Revenue */}
+          <div className="min-w-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
+            <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+              {isTargetToday ? "Today's Revenue" : targetDailyLabel}
+            </span>
+            <div className="flex items-baseline gap-1 min-w-0 flex-wrap">
+              <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-sky-700 tabular-nums tracking-tight whitespace-nowrap">
+                {formatCurrency(row.dailyTotalRevenue)}
+              </span>
+              <span className="font-mono text-xs sm:text-sm font-semibold text-sky-700/80 tabular-nums whitespace-nowrap">
+                ({dailyTotalInvoices})
+              </span>
+            </div>
+            <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
+              Pkg({row.dailyPackagesCount}): {formatCurrency(row.dailyPackageRevenue)} ·
+              Used({row.dailyUsedCount}) · Reg({row.dailyRegularCount}):{' '}
+              {formatCurrency(row.dailyRegularRevenue)}
+            </span>
+          </div>
+
+          {/* 2. Month Revenue */}
+          <div className="min-w-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
+            <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+              {monthColumnLabel}
+            </span>
+            <div className="flex items-baseline gap-1 min-w-0 flex-wrap">
+              <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-emerald-700 tabular-nums tracking-tight whitespace-nowrap">
+                {formatCurrency(row.monthlyTotalRevenue)}
+              </span>
+              <span className="font-mono text-xs sm:text-sm font-semibold text-emerald-700/80 tabular-nums whitespace-nowrap">
+                ({monthlyTotalInvoices})
+              </span>
+            </div>
+            <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
+              Pkg({row.monthlyPackagesCount}): {formatCurrency(row.monthlyPackageRevenue)}{' '}
+              · Used({row.monthlyUsedCount}) · Reg({row.monthlyRegularCount}):{' '}
+              {formatCurrency(row.monthlyRegularRevenue)}
+            </span>
+          </div>
+
+          {/* 3. Total Packages Value */}
+          <div className="min-w-0 pt-2.5 border-t border-slate-100 lg:pt-4 lg:border-t-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
+            <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+              Total Package Value
+            </span>
+            <div className="flex items-baseline gap-1 min-w-0 flex-wrap">
+              <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-slate-900 tabular-nums tracking-tight whitespace-nowrap">
+                {formatCurrency(row.totalPackagesValue)}
+              </span>
+              <span className="font-mono text-xs sm:text-sm font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+                ({row.soldCount})
+              </span>
+            </div>
+            <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
+              {row.soldCount} sold ({row.activeCount} active, {row.closedCount} closed)
+            </span>
+          </div>
+
+          {/* 4. Total Pending Service Value */}
+          <div className="min-w-0 pt-2.5 border-t border-slate-100 lg:pt-4 lg:border-t-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
+            <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
+              Pending Service Value
+            </span>
+            <div className="flex items-baseline gap-1 min-w-0 flex-wrap">
+              <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-naturals-700 tabular-nums tracking-tight whitespace-nowrap">
+                {formatCurrency(row.pendingServicesValue)}
+              </span>
+              <span className="font-mono text-xs sm:text-sm font-semibold text-naturals-700/80 tabular-nums whitespace-nowrap">
+                ({row.activeCount})
+              </span>
+            </div>
+            <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
+              {row.activeCount} active {row.activeCount === 1 ? 'package' : 'packages'}
+            </span>
+          </div>
+        </div>
       </div>
-
-      {/* 4 Metrics Grid (2x2 on mobile/tablet, 4 columns on desktop) */}
-      <div className="grid grid-cols-2 gap-3 lg:contents">
-        {/* 1. Today's / Selected Date Revenue */}
-        <div className="min-w-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
-          <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-            {isTargetToday ? "Today's Revenue" : targetDailyLabel}
-          </span>
-          <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-sky-700 tabular-nums tracking-tight whitespace-nowrap">
-            {formatCurrency(row.dailyTotalRevenue)}
-          </span>
-          <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
-            Pkg: {formatCurrency(row.dailyPackageRevenue)} · Reg:{' '}
-            {formatCurrency(row.dailyRegularRevenue)}
-          </span>
-        </div>
-
-        {/* 2. Month Revenue */}
-        <div className="min-w-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
-          <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-            {monthColumnLabel}
-          </span>
-          <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-emerald-700 tabular-nums tracking-tight whitespace-nowrap">
-            {formatCurrency(row.monthlyTotalRevenue)}
-          </span>
-          <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
-            Pkg: {formatCurrency(row.monthlyPackageRevenue)} · Reg:{' '}
-            {formatCurrency(row.monthlyRegularRevenue)}
-          </span>
-        </div>
-
-        {/* 3. Total Packages Value */}
-        <div className="min-w-0 pt-2.5 border-t border-slate-100 lg:pt-4 lg:border-t-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
-          <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-            Total Package Value
-          </span>
-          <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-slate-900 tabular-nums tracking-tight whitespace-nowrap">
-            {formatCurrency(row.totalPackagesValue)}
-          </span>
-          <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
-            {row.soldCount} sold ({row.activeCount} active, {row.closedCount} closed)
-          </span>
-        </div>
-
-        {/* 4. Total Pending Service Value */}
-        <div className="min-w-0 pt-2.5 border-t border-slate-100 lg:pt-4 lg:border-t-0 lg:px-3.5 lg:py-4 flex flex-col justify-center gap-0.5">
-          <span className="lg:hidden text-[10px] font-medium uppercase tracking-wide text-slate-500 leading-tight">
-            Pending Service Value
-          </span>
-          <span className="font-display text-base sm:text-lg lg:text-xl font-semibold text-naturals-700 tabular-nums tracking-tight whitespace-nowrap">
-            {formatCurrency(row.pendingServicesValue)}
-          </span>
-          <span className="text-[10.5px] text-slate-500 tabular-nums leading-snug">
-            {row.activeCount} active {row.activeCount === 1 ? 'package' : 'packages'}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="space-y-5 min-w-0 w-full">

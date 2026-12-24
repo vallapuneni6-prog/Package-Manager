@@ -1405,6 +1405,8 @@ export default function App() {
               onSelectedYearChange={setOwnerSelectedYear}
               selectedDate={ownerSelectedDate}
               onSelectedDateChange={setOwnerSelectedDate}
+              servicesCacheRef={packageServicesCacheRef}
+              servicesCacheVersion={servicesCacheVersion}
               onClearFilters={() => {
                 setOwnerSelectedMonth('all');
                 setOwnerSelectedYear('all');
