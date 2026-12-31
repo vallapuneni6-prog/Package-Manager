@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import {
   fetchSoldPackageServices,
@@ -19,6 +19,7 @@ import { DateInputDDMMYY } from './DateInputDDMMYY';
 
 interface OwnerEditPackageModalProps {
   soldPackage: SoldPackage | null;
+  focusServiceId?: string | null;
   branches?: SalonBranch[];
   onClose: () => void;
   onSave: (
@@ -51,6 +52,7 @@ function formatSaveErrorMessage(err: unknown): string {
 
 export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
   soldPackage,
+  focusServiceId = null,
   branches = [],
   onClose,
   onSave,
@@ -67,6 +69,8 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const focusedRowRef = useRef<HTMLDivElement | null>(null);
+  const focusedAmountInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!soldPackage) {
@@ -124,6 +128,17 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
       cancelled = true;
     };
   }, [soldPackage]);
+
+  useEffect(() => {
+    if (!soldPackage || !focusServiceId || isLoadingServices || loadError) return;
+    if (!services.some((s) => s.id === focusServiceId)) return;
+    const timer = window.setTimeout(() => {
+      focusedRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      focusedAmountInputRef.current?.focus();
+      focusedAmountInputRef.current?.select();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [soldPackage, focusServiceId, isLoadingServices, loadError, services]);
 
   if (!soldPackage) return null;
 
@@ -543,10 +558,17 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
                 </div>
               ) : (
                 <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
-                  {services.map((srv, idx) => (
+                  {services.map((srv, idx) => {
+                    const isFocusedRow = Boolean(focusServiceId && srv.id === focusServiceId);
+                    return (
                     <div
                       key={srv.clientKey}
-                      className="p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+                      ref={isFocusedRow ? focusedRowRef : undefined}
+                      className={`p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center transition-colors ${
+                        isFocusedRow
+                          ? 'bg-amber-50/80 ring-1 ring-inset ring-amber-300'
+                          : ''
+                      }`}
                     >
                       <div className="sm:col-span-4">
                         <label
@@ -599,6 +621,7 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
                             ₹
                           </span>
                           <input
+                            ref={isFocusedRow ? focusedAmountInputRef : undefined}
                             id={`visit-amount-${srv.clientKey}`}
                             type="number"
                             min="0"
@@ -625,16 +648,26 @@ export const OwnerEditPackageModal: React.FC<OwnerEditPackageModalProps> = ({
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                      {(srv.createdByName || srv.updatedByName) && (
-                        <div className="sm:col-span-12 text-[11px] text-slate-500 -mt-1">
-                          {srv.createdByName && `Entered by ${srv.createdByName}`}
-                          {srv.updatedByName && srv.updatedByName !== srv.createdByName
-                            ? ` · Edited by ${srv.updatedByName}`
-                            : ''}
+                      {(srv.createdByName || srv.updatedByName || isFocusedRow) && (
+                        <div className="sm:col-span-12 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 -mt-1">
+                          {isFocusedRow && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-semibold">
+                              Editing selected invoice
+                            </span>
+                          )}
+                          {(srv.createdByName || srv.updatedByName) && (
+                            <span>
+                              {srv.createdByName && `Entered by ${srv.createdByName}`}
+                              {srv.updatedByName && srv.updatedByName !== srv.createdByName
+                                ? ` · Edited by ${srv.updatedByName}`
+                                : ''}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

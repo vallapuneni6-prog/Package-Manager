@@ -486,16 +486,6 @@ export function buildPackageServiceInvoicePreview(
   const cleanRecordedBy =
     recordedBy && recordedBy !== '—' ? recordedBy : undefined;
 
-  if (srv.invoice) {
-    return {
-      ...srv.invoice,
-      receiptNo: soldPackage.receiptNo || srv.invoice.receiptNo,
-      branchLogoDataUrl: branchDetails?.logoDataUrl,
-      recordedBy: cleanRecordedBy,
-    };
-  }
-
-  // Reconstruct running totals from the ordered service list for legacy records
   const ordered = [...allServices].sort((a, b) => {
     const dA = parseDateToYmd(a.date || a.createdAt || soldPackage.assignedAt) || '';
     const dB = parseDateToYmd(b.date || b.createdAt || soldPackage.assignedAt) || '';
@@ -537,7 +527,7 @@ export function buildPackageServiceInvoicePreview(
   return {
     customerName: soldPackage.customerName,
     customerMobileNo: soldPackage.customerMobileNo,
-    receiptNo: soldPackage.receiptNo,
+    receiptNo: soldPackage.receiptNo || srv.invoice?.receiptNo || '',
     packageName: formatPackagePayGetLabel(
       soldPackage.packageValue,
       soldPackage.serviceValue
@@ -547,14 +537,14 @@ export function buildPackageServiceInvoicePreview(
     balanceServicesValue: nextBalance,
     latestServiceAmount: Number.isFinite(srv.priceInclGst) ? srv.priceInclGst : 0,
     date: dateYmd,
-    actionType: isInitialPackageService(srv) ? 'assigned' : 'updated',
-    branchId: soldPackage.branchId || branchDetails?.id,
-    branchName: soldPackage.branchName || branchDetails?.name,
-    branchAddress: branchDetails?.address,
-    branchPhone: branchDetails?.phone,
-    branchGstin: branchDetails?.gstin,
+    actionType: srv.invoice?.actionType ?? (isInitialPackageService(srv) ? 'assigned' : 'updated'),
+    branchId: soldPackage.branchId || srv.invoice?.branchId || branchDetails?.id,
+    branchName: soldPackage.branchName || srv.invoice?.branchName || branchDetails?.name,
+    branchAddress: branchDetails?.address || srv.invoice?.branchAddress,
+    branchPhone: branchDetails?.phone || srv.invoice?.branchPhone,
+    branchGstin: branchDetails?.gstin || srv.invoice?.branchGstin,
     branchLogoDataUrl: branchDetails?.logoDataUrl,
-    savedAt: srv.createdAt,
+    savedAt: srv.invoice?.savedAt || srv.createdAt,
     recordedBy: cleanRecordedBy,
   };
 }

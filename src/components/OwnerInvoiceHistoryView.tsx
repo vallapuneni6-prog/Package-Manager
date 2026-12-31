@@ -143,6 +143,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
   const [sortOrder, setSortOrder] = useState<DateSortOrder>('newest');
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);
+  const [editingFocusServiceId, setEditingFocusServiceId] = useState<string | null>(null);
   const [deletingPackage, setDeletingPackage] = useState<SoldPackage | null>(null);
   const [mobileDetailRow, setMobileDetailRow] = useState<PackageInvoiceRow | null>(null);
   const [viewingUsedInvoice, setViewingUsedInvoice] = useState<
@@ -1006,26 +1007,31 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                               <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                               History
                             </button>
+                            {canCrud && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPackage(pkg);
+                                  setEditingFocusServiceId(
+                                    row.kind === 'used' && service ? service.id : null
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                                Edit
+                              </button>
+                            )}
                             {canCrud && row.kind === 'new' && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingPackage(pkg)}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                                >
-                                  <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeletingPackage(pkg)}
-                                  aria-label={`Delete package for ${pkg.customerName}`}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                  Delete
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingPackage(pkg)}
+                                aria-label={`Delete package for ${pkg.customerName}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                Delete
+                              </button>
                             )}
                           </div>
                         </td>
@@ -1054,8 +1060,12 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
 
       <OwnerEditPackageModal
         soldPackage={editingPackage}
+        focusServiceId={editingFocusServiceId}
         branches={branches}
-        onClose={() => setEditingPackage(null)}
+        onClose={() => {
+          setEditingPackage(null);
+          setEditingFocusServiceId(null);
+        }}
         onSave={onUpdatePackage}
       />
 
@@ -1249,31 +1259,34 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                     <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                     History
                   </button>
+                  {canCrud && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileDetailRow(null);
+                        setEditingPackage(pkg);
+                        setEditingFocusServiceId(
+                          row.kind === 'used' && service ? service.id : null
+                        );
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                      Edit
+                    </button>
+                  )}
                   {canCrud && row.kind === 'new' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileDetailRow(null);
-                          setEditingPackage(pkg);
-                        }}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileDetailRow(null);
-                          setDeletingPackage(pkg);
-                        }}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        Delete
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileDetailRow(null);
+                        setDeletingPackage(pkg);
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Delete
+                    </button>
                   )}
                 </div>
               </div>

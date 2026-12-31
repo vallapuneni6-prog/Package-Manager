@@ -23,6 +23,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { ManagerPortal } from './components/ManagerPortal';
 import { ManagersView } from './components/ManagersView';
 import { OwnerDashboardView } from './components/OwnerDashboardView';
+import { OwnerEditPackageModal } from './components/OwnerEditPackageModal';
 import { OwnerInvoiceHistoryView } from './components/OwnerInvoiceHistoryView';
 import { OwnerRegularBillsView } from './components/OwnerRegularBillsView';
 import { OwnersView } from './components/OwnersView';
@@ -120,6 +121,10 @@ export default function App() {
 
   const [selectedHistoryPackage, setSelectedHistoryPackage] =
     useState<SoldPackage | null>(null);
+  const [historyEditTarget, setHistoryEditTarget] = useState<{
+    pkg: SoldPackage;
+    focusServiceId: string | null;
+  } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<Error | null>(null);
   const [isOwnerMobileSummaryOpen, setIsOwnerMobileSummaryOpen] = useState(false);
@@ -1057,6 +1062,9 @@ export default function App() {
       input,
       actorDisplayName
     );
+    packageServicesCacheRef.current.delete(soldPackageId);
+    inFlightServiceSigsRef.current.delete(soldPackageId);
+    setServicesCacheVersion((v) => v + 1);
     setToastMessage(
       `Updated package ${input.receiptNo} for ${input.customerName}.`
     );
@@ -1494,7 +1502,23 @@ export default function App() {
         managers={db.managers}
         owners={db.owners}
         branches={db.branches}
+        canCrud={canCrud}
+        onEditService={(pkg, serviceId) => {
+          setSelectedHistoryPackage(null);
+          setHistoryEditTarget({
+            pkg,
+            focusServiceId: serviceId ?? null,
+          });
+        }}
         onClose={() => setSelectedHistoryPackage(null)}
+      />
+
+      <OwnerEditPackageModal
+        soldPackage={historyEditTarget?.pkg ?? null}
+        focusServiceId={historyEditTarget?.focusServiceId ?? null}
+        branches={db.branches}
+        onClose={() => setHistoryEditTarget(null)}
+        onSave={handleOwnerUpdatePackage}
       />
 
       {/* Sticky Mobile Footer Totals Bar (shown across all Owner tabs) */}

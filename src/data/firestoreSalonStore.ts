@@ -84,6 +84,14 @@ function resolveActorName(actorName?: string): string {
   return (cleaned || 'Staff').slice(0, 120);
 }
 
+function sanitizeFirestoreId(raw: string | undefined, fallback = DEFAULT_BRANCH_ID): string {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  return cleaned || fallback;
+}
+
 export interface BranchRef {
   id: string;
   name: string;
@@ -959,11 +967,11 @@ export async function quickAssignPackageInFirestore(
       latestServiceAmount: payload.servicesValue,
       date: payload.date.slice(0, 20),
       actionType: 'assigned' as const,
-      branchId,
-      branchName,
-      branchAddress: liveBranch.branchAddress,
-      branchPhone: liveBranch.branchPhone,
-      branchGstin: liveBranch.branchGstin,
+      branchId: sanitizeFirestoreId(branchId),
+      branchName: branchName.slice(0, 120),
+      branchAddress: liveBranch.branchAddress.slice(0, 300),
+      branchPhone: liveBranch.branchPhone.slice(0, 20),
+      branchGstin: liveBranch.branchGstin.slice(0, 30),
       savedAt: nowIso,
     };
     batch.set(srvRef, {
@@ -1046,7 +1054,7 @@ export async function updateSoldPackageServiceInFirestore(
         latestServiceAmount: newServicesAmount,
         date: date.slice(0, 20),
         actionType: 'updated' as const,
-        branchId: resolvedBranchId,
+        branchId: sanitizeFirestoreId(resolvedBranchId),
         branchName: resolvedBranchName,
         branchAddress: (branchRef?.address?.trim() || '').slice(0, 300),
         branchPhone: (branchRef?.phone?.trim() || '').slice(0, 20),

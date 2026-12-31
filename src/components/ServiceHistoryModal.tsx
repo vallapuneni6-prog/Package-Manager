@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, ReceiptText, X } from 'lucide-react';
+import { Loader2, Pencil, ReceiptText, X } from 'lucide-react';
 import { fetchSoldPackageServices } from '../data/salonDataClient';
 import {
+  buildPackageServiceInvoicePreview,
   formatCurrency,
   formatDateShort,
   formatPackagePayGetLabel,
   getSoldPackageServicesUsed,
-  parseDateToYmd,
   resolveStaffTag,
   sumServicesTotal,
 } from '../data/salonStore';
@@ -25,6 +25,8 @@ interface ServiceHistoryModalProps {
   managers?: ManagerAccount[];
   owners?: OwnerAccount[];
   branches?: SalonBranch[];
+  canCrud?: boolean;
+  onEditService?: (soldPackage: SoldPackage, serviceId?: string) => void;
   onClose: () => void;
 }
 
@@ -38,6 +40,8 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
   managers = [],
   owners = [],
   branches = [],
+  canCrud = false,
+  onEditService,
   onClose,
 }) => {
   const [services, setServices] = useState<SoldServiceItem[]>([]);
@@ -102,65 +106,23 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
     const map = new Map<string, SelectedInvoicePreview>();
     if (!soldPackage) return map;
 
-    const packageLabel = formatPackagePayGetLabel(
-      soldPackage.packageValue,
-      soldPackage.serviceValue
-    );
-    let runningUsed = 0;
-
-    services.forEach((srv, idx) => {
+    services.forEach((srv) => {
       const recordedBy = resolveStaffTag(
         srv.createdByName,
         srv.createdBy,
         managers,
         owners
       );
-
-      if (srv.invoice) {
-        map.set(srv.id, {
-          ...srv.invoice,
-          receiptNo: soldPackage.receiptNo || srv.invoice.receiptNo,
-          branchLogoDataUrl: branchDetails?.logoDataUrl,
-          recordedBy: recordedBy !== '—' ? recordedBy : undefined,
-        });
-        runningUsed += Number.isFinite(srv.priceInclGst) ? srv.priceInclGst : 0;
-        return;
-      }
-
-      const amount = Number.isFinite(srv.priceInclGst) ? srv.priceInclGst : 0;
-      const previousBalance = soldPackage.serviceValue - runningUsed;
-      const nextUsed = runningUsed + amount;
-      const nextBalance = soldPackage.serviceValue - nextUsed;
-      runningUsed = nextUsed;
-
-      const dateYmd =
-        (srv.date ? parseDateToYmd(srv.date) : null) ||
-        parseDateToYmd(soldPackage.assignedAt) ||
-        new Date().toISOString().slice(0, 10);
-
-      const isInitial =
-        idx === 0 && /initial services/i.test(srv.serviceName || '');
-
-      map.set(srv.id, {
-        customerName: soldPackage.customerName,
-        customerMobileNo: soldPackage.customerMobileNo,
-        receiptNo: soldPackage.receiptNo,
-        packageName: packageLabel,
-        previousBalance,
-        servicesValueUsed: nextUsed,
-        balanceServicesValue: nextBalance,
-        latestServiceAmount: amount,
-        date: dateYmd,
-        actionType: isInitial ? 'assigned' : 'updated',
-        branchId: soldPackage.branchId || branchDetails?.id,
-        branchName: soldPackage.branchName || branchDetails?.name,
-        branchAddress: branchDetails?.address,
-        branchPhone: branchDetails?.phone,
-        branchGstin: branchDetails?.gstin,
-        branchLogoDataUrl: branchDetails?.logoDataUrl,
-        savedAt: srv.createdAt,
-        recordedBy: recordedBy !== '—' ? recordedBy : undefined,
-      });
+      map.set(
+        srv.id,
+        buildPackageServiceInvoicePreview(
+          soldPackage,
+          srv,
+          services,
+          branchDetails,
+          recordedBy
+        )
+      );
     });
 
     return map;
@@ -308,7 +270,7 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
                         <th className="py-2.5 px-4">Service Entry</th>
                         <th className="py-2.5 px-4 whitespace-nowrap">Entered / Edited By</th>
                         <th className="py-2.5 px-4 text-right whitespace-nowrap">Amount</th>
-                        <th className="py-2.5 px-4 text-right whitespace-nowrap">Invoice</th>
+                        <th className="py-2.5 px-4 text-right whitespace-nowrap">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-sm">
@@ -350,16 +312,29 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
                               {formatCurrency(srv.priceInclGst)}
                             </td>
                             <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              {invoiceData && (
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedInvoice(invoiceData)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-naturals-800 bg-naturals-50 hover:bg-naturals-100 border border-naturals-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                                >
-                                  <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
-                                  Invoice
-                                </button>
-                              )}
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {invoiceData && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedInvoice(invoiceData)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-naturals-800 bg-naturals-50 hover:bg-naturals-100 border border-naturals-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Invoice
+                                  </button>
+                                )}
+                                {canCrud && onEditService && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditService(soldPackage, srv.id)}
+                                    aria-label={`Edit service visit ${srv.serviceName}`}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                                    Edit
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -382,7 +357,17 @@ export const ServiceHistoryModal: React.FC<ServiceHistoryModalProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end px-6 py-4 border-t border-slate-200 bg-slate-50">
+          <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-slate-200 bg-slate-50">
+            {canCrud && onEditService && (
+              <button
+                type="button"
+                onClick={() => onEditService(soldPackage)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                Edit Package
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
