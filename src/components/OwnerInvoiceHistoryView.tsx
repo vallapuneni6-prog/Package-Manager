@@ -4,6 +4,7 @@ import {
   Download,
   History,
   Pencil,
+  ReceiptText,
   Search,
   Trash2,
   Upload,
@@ -14,13 +15,19 @@ import {
   OwnerUpdateSoldPackageInput,
 } from '../data/salonDataClient';
 import {
-  compareSoldPackagesNewestFirst,
+  buildPackageServiceInvoicePreview,
+  comparePackageInvoiceRowsNewestFirst,
   formatCurrency,
   formatDateShort,
   formatPackagePayGetLabel,
+  formatTimeShort,
+  getServiceEntrySortTimestampMs,
   getSoldPackageServicesUsed,
+  getSoldPackageSortTimestampMs,
   getTodayDateInputValue,
   ImportedPackageInput,
+  isInitialPackageService,
+  PackageInvoiceRow,
   parseDateToYmd,
   resolveStaffTag,
 } from '../data/salonStore';
@@ -31,10 +38,13 @@ import {
   SoldPackage,
 } from '../types/salon';
 import { exportPackagesToCsv } from '../utils/packageCsv';
+import { ThermalInvoiceData } from '../utils/thermalInvoicePdf';
+import { CachedPackageServicesEntry } from './CustomerPerformanceView';
 import { DateFilterButton } from './DateFilterButton';
 import { DeletePackageConfirmModal } from './DeletePackageConfirmModal';
 import { ImportPackagesModal } from './ImportPackagesModal';
 import { OwnerEditPackageModal } from './OwnerEditPackageModal';
+import { SavedInvoiceModal } from './SavedInvoiceModal';
 
 interface OwnerInvoiceHistoryViewProps {
   soldPackages: SoldPackage[];
@@ -53,6 +63,9 @@ interface OwnerInvoiceHistoryViewProps {
   mobilePeriodFilter?: 'today' | 'month';
   onMobilePeriodFilterChange?: (period: 'today' | 'month') => void;
   isMobileViewport?: boolean;
+  servicesCacheRef?: React.MutableRefObject<Map<string, CachedPackageServicesEntry>>;
+  servicesCacheVersion?: number;
+  isHydratingServices?: boolean;
   onOpenHistory: (soldPackage: SoldPackage) => void;
   onImportPackages: (items: ImportedPackageInput[], branchId: string) => Promise<void>;
   onUpdatePackage: (
@@ -79,6 +92,7 @@ const MONTH_OPTIONS = [
 
 type DateSortOrder = 'newest' | 'oldest';
 type PackageStatusFilter = 'active' | 'closed' | 'all';
+type InvoiceTypeFilter = 'all' | 'new' | 'used';
 
 export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = ({
   soldPackages,
@@ -97,6 +111,9 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
   mobilePeriodFilter: controlledMobilePeriodFilter,
   onMobilePeriodFilterChange,
   isMobileViewport = false,
+  servicesCacheRef,
+  servicesCacheVersion = 0,
+  isHydratingServices = false,
   onOpenHistory,
   onImportPackages,
   onUpdatePackage,
@@ -105,6 +122,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
   const [searchQuery, setSearchQuery] = useState('');
   const [localBranchFilter, setLocalBranchFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<PackageStatusFilter>('all');
+  const [invoiceTypeFilter, setInvoiceTypeFilter] = useState<InvoiceTypeFilter>('all');
   const [localSelectedMonth, setLocalSelectedMonth] = useState<string>('all');
   const [localSelectedYear, setLocalSelectedYear] = useState<string>('all');
   const [localSelectedDate, setLocalSelectedDate] = useState<string>('');
@@ -126,7 +144,10 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingPackage, setEditingPackage] = useState<SoldPackage | null>(null);
   const [deletingPackage, setDeletingPackage] = useState<SoldPackage | null>(null);
-  const [mobileDetailPackage, setMobileDetailPackage] = useState<SoldPackage | null>(null);
+  const [mobileDetailRow, setMobileDetailRow] = useState<PackageInvoiceRow | null>(null);
+  const [viewingUsedInvoice, setViewingUsedInvoice] = useState<
+    (ThermalInvoiceData & { savedAt?: string; recordedBy?: string }) | null
+  >(null);
   const [isExporting, setIsExporting] = useState(false);
 
   const hasUnassignedPackages = useMemo(
@@ -176,57 +197,94 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
     });
   }, [currentMonthPrefix]);
 
-  const mobilePeriodCounts = useMemo(() => {
-    let todayCount = 0;
-    let monthCount = 0;
-    let monthValueTotal = 0;
-    let todayValueTotal = 0;
+  // Build unified list of ALL New Package + Used Package redemption invoice rows
+  const allBranchInvoiceRows = useMemo(() => {
+    void servicesCacheVersion;
+    const rows: PackageInvoiceRow[] = [];
 
-    for (const item of branchScopedPackages) {
-      const ymd = parseDateToYmd(item.assignedAt);
-      if (ymd && ymd.startsWith(currentMonthPrefix)) {
-        monthCount += 1;
-        monthValueTotal += Number(item.packageValue) || 0;
-        if (ymd === todayYmd) {
-          todayCount += 1;
-          todayValueTotal += Number(item.packageValue) || 0;
+    for (const pkg of branchScopedPackages) {
+      const assignedYmd = parseDateToYmd(pkg.assignedAt) || '';
+      rows.push({
+        rowId: `pkg:${pkg.id}`,
+        kind: 'new',
+        pkg,
+        dateYmd: assignedYmd,
+        sortTimeMs: getSoldPackageSortTimestampMs(pkg),
+        timeDisplayIso: pkg.assignedAt,
+        amount: Number(pkg.packageValue) || 0,
+        receiptNo: pkg.receiptNo,
+      });
+
+      const cached = servicesCacheRef?.current.get(pkg.id)?.services;
+      const items = pkg.services.length > 0 ? pkg.services : cached ?? [];
+      if (items.length > 0) {
+        for (const srv of items) {
+          const amount = Number(srv.priceInclGst) || 0;
+          if (amount <= 0) continue;
+          if (isInitialPackageService(srv)) continue;
+          const srvYmd = parseDateToYmd(srv.date || srv.createdAt || pkg.assignedAt) || '';
+          rows.push({
+            rowId: `srv:${pkg.id}:${srv.id}`,
+            kind: 'used',
+            pkg,
+            service: srv,
+            allServices: items,
+            dateYmd: srvYmd,
+            sortTimeMs: getServiceEntrySortTimestampMs(srv, srvYmd),
+            timeDisplayIso: srv.createdAt || srv.invoice?.savedAt,
+            amount,
+            receiptNo: pkg.receiptNo,
+          });
         }
       }
     }
-    return { todayCount, monthCount, todayValueTotal, monthValueTotal };
-  }, [branchScopedPackages, todayYmd, currentMonthPrefix]);
+
+    return rows;
+  }, [branchScopedPackages, servicesCacheRef, servicesCacheVersion]);
+
+  const mobilePeriodCounts = useMemo(() => {
+    let todayCount = 0;
+    let monthCount = 0;
+    let todayNewValue = 0;
+    let monthNewValue = 0;
+
+    for (const row of allBranchInvoiceRows) {
+      if (row.dateYmd && row.dateYmd.startsWith(currentMonthPrefix)) {
+        monthCount += 1;
+        if (row.kind === 'new') monthNewValue += row.amount;
+        if (row.dateYmd === todayYmd) {
+          todayCount += 1;
+          if (row.kind === 'new') todayNewValue += row.amount;
+        }
+      }
+    }
+    return { todayCount, monthCount, todayNewValue, monthNewValue };
+  }, [allBranchInvoiceRows, todayYmd, currentMonthPrefix]);
 
   const selectedDateLabel = useMemo(
     () => (selectedDate ? formatDateShort(`${selectedDate}T12:00:00`) : ''),
     [selectedDate]
   );
 
-  const periodScopedPackages = useMemo(() => {
+  const periodScopedRows = useMemo(() => {
     if (selectedDate) {
-      return branchScopedPackages.filter(
-        (item) => parseDateToYmd(item.assignedAt) === selectedDate
-      );
+      return allBranchInvoiceRows.filter((row) => row.dateYmd === selectedDate);
     }
     if (isMobileViewport) {
-      return branchScopedPackages.filter((item) => {
-        const ymd = parseDateToYmd(item.assignedAt);
-        if (!ymd) return false;
+      return allBranchInvoiceRows.filter((row) => {
+        if (!row.dateYmd) return false;
         return mobilePeriodFilter === 'today'
-          ? ymd === todayYmd
-          : ymd.startsWith(currentMonthPrefix);
+          ? row.dateYmd === todayYmd
+          : row.dateYmd.startsWith(currentMonthPrefix);
       });
     }
     if (selectedMonth === 'all' && selectedYear === 'all') {
-      return branchScopedPackages;
+      return allBranchInvoiceRows;
     }
-    return branchScopedPackages.filter((item) => {
-      const assignedDate = new Date(item.assignedAt);
-      const itemYear = Number.isNaN(assignedDate.getTime())
-        ? null
-        : assignedDate.getFullYear();
-      const itemMonth = Number.isNaN(assignedDate.getTime())
-        ? null
-        : assignedDate.getMonth() + 1;
+    return allBranchInvoiceRows.filter((row) => {
+      if (!row.dateYmd) return false;
+      const itemYear = Number(row.dateYmd.slice(0, 4));
+      const itemMonth = Number(row.dateYmd.slice(5, 7));
 
       if (selectedYear !== 'all' && itemYear !== Number(selectedYear)) {
         return false;
@@ -237,7 +295,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
       return true;
     });
   }, [
-    branchScopedPackages,
+    allBranchInvoiceRows,
     selectedDate,
     isMobileViewport,
     mobilePeriodFilter,
@@ -247,49 +305,62 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
     selectedYear,
   ]);
 
-  const stats = useMemo(() => {
-    let totalPackagesValue = 0;
-    let activePackagesCount = 0;
-    let closedPackagesCount = 0;
+  const periodStats = useMemo(() => {
+    let activeRowsCount = 0;
+    let closedRowsCount = 0;
+    let newCount = 0;
+    let usedCount = 0;
+    let newValueTotal = 0;
+    let usedValueTotal = 0;
 
-    for (const item of periodScopedPackages) {
-      totalPackagesValue += item.packageValue;
-      const used = getSoldPackageServicesUsed(item);
-      const balance = item.serviceValue - used;
-      if (item.serviceValue > 0 && balance > 0) {
-        activePackagesCount += 1;
+    for (const row of periodScopedRows) {
+      const used = getSoldPackageServicesUsed(row.pkg);
+      const balance = row.pkg.serviceValue - used;
+      if (row.pkg.serviceValue > 0 && balance > 0) {
+        activeRowsCount += 1;
       } else {
-        closedPackagesCount += 1;
+        closedRowsCount += 1;
+      }
+      if (row.kind === 'new') {
+        newCount += 1;
+        newValueTotal += row.amount;
+      } else {
+        usedCount += 1;
+        usedValueTotal += row.amount;
       }
     }
 
     return {
-      totalPackagesValue,
-      activePackagesCount,
-      closedPackagesCount,
+      activeRowsCount,
+      closedRowsCount,
+      newCount,
+      usedCount,
+      newValueTotal,
+      usedValueTotal,
     };
-  }, [periodScopedPackages]);
+  }, [periodScopedRows]);
 
   const effectiveStatusFilter: PackageStatusFilter = isMobileViewport
     ? 'all'
     : statusFilter;
 
-  const statusScopedPackages = useMemo(() => {
-    if (effectiveStatusFilter === 'all') return periodScopedPackages;
-    return periodScopedPackages.filter((item) => {
-      const used = getSoldPackageServicesUsed(item);
-      const isActive = item.serviceValue > 0 && item.serviceValue - used > 0;
+  const statusAndTypeScopedRows = useMemo(() => {
+    return periodScopedRows.filter((row) => {
+      if (invoiceTypeFilter !== 'all' && row.kind !== invoiceTypeFilter) {
+        return false;
+      }
+      if (effectiveStatusFilter === 'all') return true;
+      const used = getSoldPackageServicesUsed(row.pkg);
+      const isActive = row.pkg.serviceValue > 0 && row.pkg.serviceValue - used > 0;
       return effectiveStatusFilter === 'active' ? isActive : !isActive;
     });
-  }, [periodScopedPackages, effectiveStatusFilter]);
+  }, [periodScopedRows, invoiceTypeFilter, effectiveStatusFilter]);
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>();
     for (const item of branchScopedPackages) {
-      const d = new Date(item.assignedAt);
-      if (!Number.isNaN(d.getTime())) {
-        yearSet.add(d.getFullYear());
-      }
+      const ymd = parseDateToYmd(item.assignedAt);
+      if (ymd) yearSet.add(Number(ymd.slice(0, 4)));
     }
     if (yearSet.size === 0) {
       yearSet.add(new Date().getFullYear());
@@ -297,50 +368,98 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
     return Array.from(yearSet).sort((a, b) => b - a);
   }, [branchScopedPackages]);
 
-  const filteredAndSortedPackages = useMemo(() => {
+  const filteredAndSortedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    const filtered = statusScopedPackages.filter((item) => {
+    const filtered = statusAndTypeScopedRows.filter((row) => {
       if (!q) return true;
-
+      const { pkg, service } = row;
       const pkgLabel = formatPackagePayGetLabel(
-        item.packageValue,
-        item.serviceValue
+        pkg.packageValue,
+        pkg.serviceValue
       ).toLowerCase();
       const enteredLabel = resolveStaffTag(
-        item.createdByName,
-        item.createdBy,
+        service?.createdByName || pkg.createdByName,
+        service?.createdBy || pkg.createdBy,
         managers,
         owners
       ).toLowerCase();
       const editedLabel = resolveStaffTag(
-        item.updatedByName,
-        item.updatedBy,
+        pkg.updatedByName,
+        pkg.updatedBy,
         managers,
         owners
       ).toLowerCase();
-      const branchLabel = (item.branchName || item.branchId || '').toLowerCase();
+      const branchLabel = (pkg.branchName || pkg.branchId || '').toLowerCase();
+      const srvLabel = (service?.serviceName || '').toLowerCase();
+      const kindLabel = row.kind === 'new' ? 'new package' : 'used redemption';
       return (
-        item.customerName.toLowerCase().includes(q) ||
-        item.customerMobileNo.includes(q) ||
+        pkg.customerName.toLowerCase().includes(q) ||
+        pkg.customerMobileNo.includes(q) ||
         pkgLabel.includes(q) ||
-        item.receiptNo.toLowerCase().includes(q) ||
+        pkg.receiptNo.toLowerCase().includes(q) ||
         branchLabel.includes(q) ||
         enteredLabel.includes(q) ||
-        editedLabel.includes(q)
+        editedLabel.includes(q) ||
+        srvLabel.includes(q) ||
+        kindLabel.includes(q)
       );
     });
 
     return [...filtered].sort((a, b) => {
-      const cmp = compareSoldPackagesNewestFirst(a, b);
+      const cmp = comparePackageInvoiceRowsNewestFirst(a, b);
       const effectiveSort = isMobileViewport ? 'newest' : sortOrder;
       return effectiveSort === 'newest' ? cmp : -cmp;
     });
-  }, [statusScopedPackages, searchQuery, sortOrder, isMobileViewport, managers, owners]);
+  }, [statusAndTypeScopedRows, searchQuery, sortOrder, isMobileViewport, managers, owners]);
+
+  const filteredBreakdown = useMemo(() => {
+    let newCount = 0;
+    let newTotal = 0;
+    let usedCount = 0;
+    let usedTotal = 0;
+    for (const row of filteredAndSortedRows) {
+      if (row.kind === 'new') {
+        newCount += 1;
+        newTotal += row.amount;
+      } else {
+        usedCount += 1;
+        usedTotal += row.amount;
+      }
+    }
+    return { newCount, newTotal, usedCount, usedTotal };
+  }, [filteredAndSortedRows]);
+
+  const openUsedInvoicePreview = (row: PackageInvoiceRow) => {
+    if (!row.service) return;
+    const matchedBranch =
+      branches.find((b) => b.id === row.pkg.branchId) ||
+      (row.pkg.branchName
+        ? branches.find(
+            (b) => b.name.toLowerCase() === row.pkg.branchName!.toLowerCase()
+          )
+        : undefined);
+    const staffTag = resolveStaffTag(
+      row.service.createdByName || row.pkg.createdByName,
+      row.service.createdBy || row.pkg.createdBy,
+      managers,
+      owners
+    );
+    setViewingUsedInvoice(
+      buildPackageServiceInvoicePreview(
+        row.pkg,
+        row.service,
+        row.allServices ?? [],
+        matchedBranch,
+        staffTag
+      )
+    );
+  };
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     branchFilter !== 'all' ||
+    invoiceTypeFilter !== 'all' ||
     selectedMonth !== 'all' ||
     selectedYear !== 'all' ||
     selectedDate !== '';
@@ -348,6 +467,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
   const handleClearFilters = () => {
     setSearchQuery('');
     setBranchFilter('all');
+    setInvoiceTypeFilter('all');
     setSelectedMonth('all');
     setSelectedYear('all');
     setSelectedDate('');
@@ -358,11 +478,11 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
       ? 'Active Packages'
       : statusFilter === 'closed'
       ? 'Closed Packages'
-      : 'All Packages';
+      : 'All Package Invoices';
 
   return (
     <div className="space-y-6 min-w-0 w-full">
-      {/* Search, Branch, Date, Month/Year Filters, and Date Sort */}
+      {/* Search, Branch, Date, Month/Year Filters, Type, and Sort */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="relative w-full lg:flex-1 lg:max-w-sm">
           <Search
@@ -374,7 +494,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by customer, mobile, receipt, package, or manager"
-            aria-label="Search customer packages"
+            aria-label="Search customer package invoices"
             className="w-full pl-10 pr-3.5 py-2 text-base sm:text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700"
           />
         </div>
@@ -385,7 +505,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
               <select
                 value={branchFilter}
                 onChange={(e) => setBranchFilter(e.target.value)}
-                aria-label="Filter packages by salon branch"
+                aria-label="Filter invoices by salon branch"
                 className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
               >
                 <option value="all">All Branches</option>
@@ -409,14 +529,25 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                   setSelectedYear('all');
                 }
               }}
-              ariaLabel="Filter packages by date"
+              ariaLabel="Filter invoices by date"
             />
           </div>
+
+          <select
+            value={invoiceTypeFilter}
+            onChange={(e) => setInvoiceTypeFilter(e.target.value as InvoiceTypeFilter)}
+            aria-label="Filter by invoice type"
+            className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 text-base sm:text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
+          >
+            <option value="all">All (New + Used)</option>
+            <option value="new">New Packages ({periodStats.newCount})</option>
+            <option value="used">Used Packages ({periodStats.usedCount})</option>
+          </select>
 
           {/* Mobile Today / This Month Toggle */}
           <div
             role="group"
-            aria-label="Filter packages list period"
+            aria-label="Filter package invoices list period"
             className="lg:hidden w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center p-0.5 bg-slate-200/70 border border-slate-200 rounded-lg text-xs"
           >
             {(
@@ -453,7 +584,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
               setSelectedMonth(e.target.value);
               if (selectedDate) setSelectedDate('');
             }}
-            aria-label="Filter packages by month"
+            aria-label="Filter invoices by month"
             className="hidden lg:block px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Months</option>
@@ -470,7 +601,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
               setSelectedYear(e.target.value);
               if (selectedDate) setSelectedDate('');
             }}
-            aria-label="Filter packages by year"
+            aria-label="Filter invoices by year"
             className="hidden lg:block px-3 py-2 text-sm font-mono tabular-nums text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-naturals-700/20 focus:border-naturals-700 cursor-pointer"
           >
             <option value="all">All Years</option>
@@ -486,7 +617,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
             onClick={() =>
               setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))
             }
-            aria-label="Toggle package sort order by month and year"
+            aria-label="Toggle invoice sort order"
             className="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
@@ -505,14 +636,14 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
         </div>
       </div>
 
-      {/* Packages / Invoice History Table */}
+      {/* Unified Packages + Used Package Invoices Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            {/* Mobile title (All Packages + Selected Date / Today / Month) */}
+            {/* Mobile title */}
             <div className="lg:hidden">
               <h2 className="font-display text-sm font-semibold text-slate-900">
-                All Packages ·{' '}
+                Package Invoices ·{' '}
                 {selectedDate
                   ? selectedDateLabel
                   : mobilePeriodFilter === 'today'
@@ -520,20 +651,17 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                   : currentMonthLabel}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                {filteredAndSortedPackages.length}{' '}
-                {filteredAndSortedPackages.length === 1 ? 'package' : 'packages'} ·{' '}
-                {formatCurrency(
-                  selectedDate
-                    ? stats.totalPackagesValue
-                    : mobilePeriodFilter === 'today'
-                    ? mobilePeriodCounts.todayValueTotal
-                    : mobilePeriodCounts.monthValueTotal
-                )}{' '}
-                received
+                {filteredAndSortedRows.length}{' '}
+                {filteredAndSortedRows.length === 1 ? 'invoice' : 'invoices'} · New(
+                {filteredBreakdown.newCount}):{' '}
+                {formatCurrency(filteredBreakdown.newTotal)} · Used(
+                {filteredBreakdown.usedCount}):{' '}
+                {formatCurrency(filteredBreakdown.usedTotal)}
+                {isHydratingServices ? ' · Syncing…' : ''}
               </p>
             </div>
 
-            {/* Desktop title + count */}
+            {/* Desktop title + breakdown */}
             <div className="hidden lg:flex items-center gap-2 text-sm">
               <h2 className="font-display font-semibold text-slate-900">
                 {viewTitle}
@@ -542,8 +670,14 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                 ·
               </span>
               <span className="text-xs font-mono tabular-nums text-slate-500">
-                {filteredAndSortedPackages.length} of {statusScopedPackages.length}
+                {filteredAndSortedRows.length} (New: {filteredBreakdown.newCount}, Used:{' '}
+                {filteredBreakdown.usedCount})
               </span>
+              {isHydratingServices && (
+                <span className="text-xs text-naturals-700 font-medium">
+                  · Syncing used invoices…
+                </span>
+              )}
             </div>
 
             {/* Segmented Status Switcher (Desktop only; mobile shows All) */}
@@ -554,9 +688,9 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
             >
               {(
                 [
-                  { id: 'all', label: `All (${periodScopedPackages.length})` },
-                  { id: 'active', label: `Active (${stats.activePackagesCount})` },
-                  { id: 'closed', label: `Closed (${stats.closedPackagesCount})` },
+                  { id: 'all', label: `All (${periodScopedRows.length})` },
+                  { id: 'active', label: `Active (${periodStats.activeRowsCount})` },
+                  { id: 'closed', label: `Closed (${periodStats.closedRowsCount})` },
                 ] as const
               ).map((tab) => {
                 const isSelected = statusFilter === tab.id;
@@ -605,29 +739,25 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
           </div>
         </div>
 
-        {filteredAndSortedPackages.length === 0 ? (
+        {filteredAndSortedRows.length === 0 ? (
           <div className="py-16 px-6 text-center">
             <p className="text-sm font-medium text-slate-900">
               {selectedDate
-                ? `No packages recorded on ${selectedDateLabel}`
+                ? `No package invoices recorded on ${selectedDateLabel}`
                 : isMobileViewport
                 ? mobilePeriodFilter === 'today'
-                  ? 'No packages assigned today yet'
-                  : `No packages for ${currentMonthLabel} yet`
-                : 'No packages found'}
+                  ? 'No package invoices today yet'
+                  : `No package invoices for ${currentMonthLabel} yet`
+                : 'No package invoices found'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
               {selectedDate
-                ? 'Choose another date or clear the date filter to view more packages.'
+                ? 'Choose another date or clear the date filter to view more invoices.'
                 : isMobileViewport
                 ? mobilePeriodFilter === 'today'
-                  ? 'Packages assigned today will appear here.'
-                  : 'Packages assigned in the current month will appear here.'
-                : statusScopedPackages.length === 0
-                ? statusFilter === 'active'
-                  ? 'Packages generated by managers while assigning at the desk will appear here.'
-                  : `No ${statusFilter === 'closed' ? 'closed' : 'recorded'} packages yet.`
-                : 'No packages match the selected month, year, or search query.'}
+                  ? 'New package assignments and used package redemptions from today will appear here.'
+                  : 'New package assignments and used package redemptions from this month will appear here.'
+                : 'No invoices match the selected filters or search query.'}
             </p>
             {selectedDate ? (
               <button
@@ -666,35 +796,59 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
           </div>
         ) : (
           <>
-            {/* Mobile Compact Table: Customer Name + Clickable Mobile No */}
+            {/* Mobile Compact Table: Customer Name (+ New/Used badge & amount) + Clickable Mobile No */}
             <div className="lg:hidden">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                    <th className="py-2.5 px-4">Customer Name</th>
+                    <th className="py-2.5 px-4">Customer / Type</th>
                     <th className="py-2.5 px-4 text-right whitespace-nowrap">
                       Mobile No
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
-                  {filteredAndSortedPackages.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
-                      <td className="py-3 px-4 font-medium text-slate-900 break-words">
-                        {item.customerName}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setMobileDetailPackage(item)}
-                          aria-label={`View details for ${item.customerName} (${item.customerMobileNo})`}
-                          className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
-                        >
-                          {item.customerMobileNo}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredAndSortedRows.map((row) => {
+                    const timeText = formatTimeShort(row.timeDisplayIso);
+                    return (
+                      <tr key={row.rowId} className="hover:bg-slate-50/90 transition-colors">
+                        <td className="py-3 px-4">
+                          <span className="font-medium text-slate-900 break-words block">
+                            {row.pkg.customerName}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none border ${
+                                row.kind === 'new'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {row.kind === 'new' ? 'New' : 'Used'}
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums text-slate-600">
+                              {formatCurrency(row.amount)}
+                            </span>
+                            {timeText && (
+                              <span className="text-[10.5px] text-slate-400 tabular-nums">
+                                · {timeText}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap align-top">
+                          <button
+                            type="button"
+                            onClick={() => setMobileDetailRow(row)}
+                            aria-label={`View details for ${row.pkg.customerName} (${row.pkg.customerMobileNo})`}
+                            className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
+                          >
+                            {row.pkg.customerMobileNo}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -705,79 +859,118 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
                     <th className="py-3 px-5 whitespace-nowrap">Name</th>
+                    <th className="py-3 px-5 whitespace-nowrap">Type</th>
                     <th className="py-3 px-5 whitespace-nowrap">Mobile No</th>
-                    <th className="py-3 px-5 whitespace-nowrap">Package Name</th>
+                    <th className="py-3 px-5 whitespace-nowrap">Package / Date</th>
                     <th className="py-3 px-5 text-right whitespace-nowrap">
-                      Balance Service Value
+                      Amount / Balance
                     </th>
                     <th className="py-3 px-5 whitespace-nowrap">Entered / Edited By</th>
                     <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
-                  {filteredAndSortedPackages.map((item) => {
-                    const used = getSoldPackageServicesUsed(item);
-                    const balance = item.serviceValue - used;
-                    const isClosed = item.serviceValue <= 0 || balance <= 0;
+                  {filteredAndSortedRows.map((row) => {
+                    const { pkg, service } = row;
+                    const used = getSoldPackageServicesUsed(pkg);
+                    const balance = pkg.serviceValue - used;
+                    const isClosed = pkg.serviceValue <= 0 || balance <= 0;
                     const enteredBy = resolveStaffTag(
-                      item.createdByName,
-                      item.createdBy,
+                      row.kind === 'used' && service?.createdByName
+                        ? service.createdByName
+                        : pkg.createdByName,
+                      row.kind === 'used' && service?.createdBy
+                        ? service.createdBy
+                        : pkg.createdBy,
                       managers,
                       owners
                     );
                     const editedBy =
-                      item.updatedBy || item.updatedByName
-                        ? resolveStaffTag(item.updatedByName, item.updatedBy, managers, owners)
+                      row.kind === 'new' && (pkg.updatedBy || pkg.updatedByName)
+                        ? resolveStaffTag(pkg.updatedByName, pkg.updatedBy, managers, owners)
                         : '';
                     const showEditedTag =
                       Boolean(editedBy && editedBy !== '—') &&
-                      (editedBy !== enteredBy || Boolean(item.updatedAt));
+                      (editedBy !== enteredBy || Boolean(pkg.updatedAt));
+                    const timeText = formatTimeShort(row.timeDisplayIso);
 
                     return (
-                      <tr key={item.id} className="hover:bg-slate-50/90 transition-colors">
+                      <tr key={row.rowId} className="hover:bg-slate-50/90 transition-colors">
                         <td className="py-3.5 px-5 whitespace-nowrap">
                           <span className="font-medium text-slate-900 block">
-                            {item.customerName}
+                            {pkg.customerName}
                           </span>
                           <span className="text-xs font-mono text-slate-500">
-                            {item.receiptNo}
+                            {pkg.receiptNo}
                           </span>
                           {branchFilter === 'all' &&
-                            (branches.length > 0 || item.branchName) && (
+                            (branches.length > 0 || pkg.branchName) && (
                               <span className="block text-[11px] text-slate-500 mt-0.5">
-                                {item.branchName || (
+                                {pkg.branchName || (
                                   <span className="text-amber-700">Unassigned branch</span>
                                 )}
                               </span>
                             )}
                         </td>
-                        <td className="py-3.5 px-5 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                          {item.customerMobileNo}
-                        </td>
                         <td className="py-3.5 px-5 whitespace-nowrap">
-                          <span className="text-slate-800 tabular-nums">
-                            {formatPackagePayGetLabel(item.packageValue, item.serviceValue)}
-                          </span>
-                          <span className="block text-xs font-mono tabular-nums text-slate-500 mt-0.5">
-                            {formatDateShort(item.assignedAt)}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
                           <span
-                            className={`font-mono font-semibold tabular-nums ${
-                              balance > 0
-                                ? 'text-naturals-700'
-                                : balance === 0
-                                ? 'text-slate-600'
-                                : 'text-amber-700'
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                              row.kind === 'new'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
                             }`}
                           >
-                            {formatCurrency(balance)}
+                            {row.kind === 'new' ? 'New Package' : 'Used'}
                           </span>
-                          {isClosed && (
-                            <span className="block text-[11px] font-medium text-slate-500 mt-0.5">
-                              Closed
+                        </td>
+                        <td className="py-3.5 px-5 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {pkg.customerMobileNo}
+                        </td>
+                        <td className="py-3.5 px-5 whitespace-nowrap">
+                          <span className="text-slate-800 tabular-nums block">
+                            {formatPackagePayGetLabel(pkg.packageValue, pkg.serviceValue)}
+                          </span>
+                          <span className="block text-xs font-mono tabular-nums text-slate-500 mt-0.5">
+                            {row.dateYmd
+                              ? formatDateShort(`${row.dateYmd}T12:00:00`)
+                              : '—'}
+                            {timeText ? ` · ${timeText}` : ''}
+                          </span>
+                          {row.kind === 'used' && service?.serviceName && (
+                            <span className="block text-[11px] text-amber-800/90 mt-0.5">
+                              {service.serviceName}
                             </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                          {row.kind === 'used' ? (
+                            <>
+                              <span className="font-mono font-semibold tabular-nums text-amber-800 block">
+                                {formatCurrency(row.amount)}
+                              </span>
+                              <span className="block text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                                Bal: {formatCurrency(balance)}
+                                {isClosed ? ' · Closed' : ''}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span
+                                className={`font-mono font-semibold tabular-nums block ${
+                                  balance > 0
+                                    ? 'text-naturals-700'
+                                    : balance === 0
+                                    ? 'text-slate-600'
+                                    : 'text-amber-700'
+                                }`}
+                              >
+                                {formatCurrency(balance)}
+                              </span>
+                              <span className="block text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                                Pkg: {formatCurrency(row.amount)}
+                                {isClosed ? ' · Closed' : ''}
+                              </span>
+                            </>
                           )}
                         </td>
                         <td className="py-3.5 px-5 whitespace-nowrap">
@@ -788,26 +981,36 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                             {showEditedTag && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-naturals-50 border border-naturals-200 text-[11px] font-medium text-naturals-800">
                                 Edited: {editedBy}
-                                {item.updatedAt ? ` · ${formatDateShort(item.updatedAt)}` : ''}
+                                {pkg.updatedAt ? ` · ${formatDateShort(pkg.updatedAt)}` : ''}
                               </span>
                             )}
                           </div>
                         </td>
                         <td className="py-3.5 px-5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
+                            {row.kind === 'used' && service && (
+                              <button
+                                type="button"
+                                onClick={() => openUsedInvoicePreview(row)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                                Invoice
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => onOpenHistory(item)}
+                              onClick={() => onOpenHistory(pkg)}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                               History
                             </button>
-                            {canCrud && (
+                            {canCrud && row.kind === 'new' && (
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => setEditingPackage(item)}
+                                  onClick={() => setEditingPackage(pkg)}
                                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
@@ -815,8 +1018,8 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setDeletingPackage(item)}
-                                  aria-label={`Delete package for ${item.customerName}`}
+                                  onClick={() => setDeletingPackage(pkg)}
+                                  aria-label={`Delete package for ${pkg.customerName}`}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -835,6 +1038,11 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
           </>
         )}
       </div>
+
+      <SavedInvoiceModal
+        invoice={viewingUsedInvoice}
+        onClose={() => setViewingUsedInvoice(null)}
+      />
 
       <ImportPackagesModal
         isOpen={isImportOpen}
@@ -857,25 +1065,31 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
         onConfirmDelete={onDeletePackage}
       />
 
-      {/* Mobile Package Details Popup */}
-      {mobileDetailPackage && (() => {
-        const item = mobileDetailPackage;
-        const used = getSoldPackageServicesUsed(item);
-        const balance = item.serviceValue - used;
-        const isClosed = item.serviceValue <= 0 || balance <= 0;
+      {/* Mobile Invoice Details Popup */}
+      {mobileDetailRow && (() => {
+        const row = mobileDetailRow;
+        const { pkg, service } = row;
+        const used = getSoldPackageServicesUsed(pkg);
+        const balance = pkg.serviceValue - used;
+        const isClosed = pkg.serviceValue <= 0 || balance <= 0;
+        const timeText = formatTimeShort(row.timeDisplayIso);
         const enteredBy = resolveStaffTag(
-          item.createdByName,
-          item.createdBy,
+          row.kind === 'used' && service?.createdByName
+            ? service.createdByName
+            : pkg.createdByName,
+          row.kind === 'used' && service?.createdBy
+            ? service.createdBy
+            : pkg.createdBy,
           managers,
           owners
         );
         const editedBy =
-          item.updatedBy || item.updatedByName
-            ? resolveStaffTag(item.updatedByName, item.updatedBy, managers, owners)
+          row.kind === 'new' && (pkg.updatedBy || pkg.updatedByName)
+            ? resolveStaffTag(pkg.updatedByName, pkg.updatedBy, managers, owners)
             : '';
         const showEditedTag =
           Boolean(editedBy && editedBy !== '—') &&
-          (editedBy !== enteredBy || Boolean(item.updatedAt));
+          (editedBy !== enteredBy || Boolean(pkg.updatedAt));
 
         return (
           <div
@@ -883,7 +1097,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
             role="dialog"
             aria-modal="true"
             aria-labelledby="owner-mobile-pkg-detail-title"
-            onClick={() => setMobileDetailPackage(null)}
+            onClick={() => setMobileDetailRow(null)}
           >
             <div
               className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
@@ -891,20 +1105,31 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
             >
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <h2
-                    id="owner-mobile-pkg-detail-title"
-                    className="font-display text-base font-semibold text-slate-900 truncate"
-                  >
-                    {item.customerName}
-                  </h2>
+                  <div className="flex items-center gap-2">
+                    <h2
+                      id="owner-mobile-pkg-detail-title"
+                      className="font-display text-base font-semibold text-slate-900 truncate"
+                    >
+                      {pkg.customerName}
+                    </h2>
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
+                        row.kind === 'new'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {row.kind === 'new' ? 'New' : 'Used'}
+                    </span>
+                  </div>
                   <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
-                    {item.customerMobileNo}
+                    {pkg.customerMobileNo}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setMobileDetailPackage(null)}
-                  aria-label="Close package details"
+                  onClick={() => setMobileDetailRow(null)}
+                  aria-label="Close invoice details"
                   className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
@@ -918,15 +1143,16 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                       Receipt No
                     </span>
                     <span className="font-mono text-xs font-medium text-slate-900">
-                      {item.receiptNo}
+                      {pkg.receiptNo}
                     </span>
                   </div>
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">
-                      Date
+                      Date &amp; Time
                     </span>
                     <span className="font-mono text-xs tabular-nums text-slate-900">
-                      {formatDateShort(item.assignedAt)}
+                      {row.dateYmd ? formatDateShort(`${row.dateYmd}T12:00:00`) : '—'}
+                      {timeText ? ` · ${timeText}` : ''}
                     </span>
                   </div>
                   <div className="col-span-2">
@@ -934,15 +1160,19 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                       Package
                     </span>
                     <span className="text-sm font-medium text-slate-900 tabular-nums">
-                      {formatPackagePayGetLabel(item.packageValue, item.serviceValue)}
+                      {formatPackagePayGetLabel(pkg.packageValue, pkg.serviceValue)}
                     </span>
                   </div>
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">
-                      Used
+                      {row.kind === 'new' ? 'Package Amount' : 'Service Used'}
                     </span>
-                    <span className="font-mono text-sm tabular-nums text-slate-800">
-                      {formatCurrency(used)}
+                    <span
+                      className={`font-mono text-sm font-semibold tabular-nums ${
+                        row.kind === 'new' ? 'text-slate-900' : 'text-amber-800'
+                      }`}
+                    >
+                      {formatCurrency(row.amount)}
                     </span>
                   </div>
                   <div>
@@ -978,7 +1208,7 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                       Branch
                     </span>
                     <span className="text-xs text-slate-800">
-                      {item.branchName || 'Unassigned'}
+                      {pkg.branchName || 'Unassigned'}
                     </span>
                   </div>
                   <div className="col-span-2 flex flex-wrap gap-1.5 pt-1">
@@ -988,31 +1218,44 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                     {showEditedTag && (
                       <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-naturals-50 border border-naturals-200 text-[11px] font-medium text-naturals-800">
                         Edited: {editedBy}
-                        {item.updatedAt ? ` · ${formatDateShort(item.updatedAt)}` : ''}
+                        {pkg.updatedAt ? ` · ${formatDateShort(pkg.updatedAt)}` : ''}
                       </span>
                     )}
                   </div>
                 </div>
 
                 <div className="pt-3 border-t border-slate-200 flex flex-wrap gap-2">
+                  {row.kind === 'used' && service && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileDetailRow(null);
+                        openUsedInvoicePreview(row);
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg cursor-pointer"
+                    >
+                      <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                      Invoice
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      setMobileDetailPackage(null);
-                      onOpenHistory(item);
+                      setMobileDetailRow(null);
+                      onOpenHistory(pkg);
                     }}
                     className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
                   >
                     <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                     History
                   </button>
-                  {canCrud && (
+                  {canCrud && row.kind === 'new' && (
                     <>
                       <button
                         type="button"
                         onClick={() => {
-                          setMobileDetailPackage(null);
-                          setEditingPackage(item);
+                          setMobileDetailRow(null);
+                          setEditingPackage(pkg);
                         }}
                         className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
                       >
@@ -1022,8 +1265,8 @@ export const OwnerInvoiceHistoryView: React.FC<OwnerInvoiceHistoryViewProps> = (
                       <button
                         type="button"
                         onClick={() => {
-                          setMobileDetailPackage(null);
-                          setDeletingPackage(item);
+                          setMobileDetailRow(null);
+                          setDeletingPackage(pkg);
                         }}
                         className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer"
                       >

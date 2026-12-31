@@ -1,4 +1,5 @@
 import { RegularInvoice, SalonBranch, SoldPackage, SoldServiceItem } from '../types/salon';
+import type { ThermalInvoiceData } from '../utils/thermalInvoicePdf';
 
 export const DEFAULT_BRANCH_ID = 'madinaguda';
 export const DEFAULT_BRANCH_NAME = 'Main Salon Branch';
@@ -414,3 +415,146 @@ export function isInitialPackageService(srv: {
   return /^initial services/i.test((srv.serviceName || '').trim());
 }
 
+export function formatTimeShort(isoOrTimestamp?: string): string {
+  if (!isoOrTimestamp) return '';
+  const d = new Date(isoOrTimestamp);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+export interface PackageInvoiceRow {
+  rowId: string;
+  kind: 'new' | 'used';
+  pkg: SoldPackage;
+  service?: SoldServiceItem;
+  allServices?: SoldServiceItem[];
+  dateYmd: string;
+  sortTimeMs: number;
+  timeDisplayIso?: string;
+  amount: number;
+  receiptNo: string;
+}
+
+export function getServiceEntrySortTimestampMs(
+  srv: SoldServiceItem,
+  dateYmd: string
+): number {
+  const createdMs = new Date(srv.createdAt || srv.invoice?.savedAt || '').getTime() || 0;
+  const idMs = extractIdTimestampMs(srv.id);
+  if (createdMs > 0) return createdMs;
+  if (idMs > 0) return idMs;
+  if (dateYmd) return new Date(`${dateYmd}T12:00:00`).getTime() || 0;
+  return 0;
+}
+
+export function comparePackageInvoiceRowsNewestFirst(
+  a: PackageInvoiceRow,
+  b: PackageInvoiceRow
+): number {
+  if (a.dateYmd !== b.dateYmd) return b.dateYmd.localeCompare(a.dateYmd);
+
+  if (a.sortTimeMs !== b.sortTimeMs) return b.sortTimeMs - a.sortTimeMs;
+
+  const idA = a.kind === 'used' && a.service ? a.service.id : a.pkg.id;
+  const idB = b.kind === 'used' && b.service ? b.service.id : b.pkg.id;
+  const idMsDiff = extractIdTimestampMs(idB) - extractIdTimestampMs(idA);
+  if (idMsDiff !== 0) return idMsDiff;
+
+  const receiptDiff =
+    extractReceiptNumericSuffix(b.receiptNo) - extractReceiptNumericSuffix(a.receiptNo);
+  if (receiptDiff !== 0) return receiptDiff;
+
+  // Tie-breaker: used redemption comes after (newer than) its own package assignment
+  if (a.pkg.id === b.pkg.id && a.kind !== b.kind) {
+    return a.kind === 'used' ? -1 : 1;
+  }
+
+  return b.rowId.localeCompare(a.rowId);
+}
+
+export function buildPackageServiceInvoicePreview(
+  soldPackage: SoldPackage,
+  srv: SoldServiceItem,
+  allServices: SoldServiceItem[] = [],
+  branchDetails?: SalonBranch,
+  recordedBy?: string
+): ThermalInvoiceData & { savedAt?: string; recordedBy?: string } {
+  const cleanRecordedBy =
+    recordedBy && recordedBy !== '—' ? recordedBy : undefined;
+
+  if (srv.invoice) {
+    return {
+      ...srv.invoice,
+      receiptNo: soldPackage.receiptNo || srv.invoice.receiptNo,
+      branchLogoDataUrl: branchDetails?.logoDataUrl,
+      recordedBy: cleanRecordedBy,
+    };
+  }
+
+  // Reconstruct running totals from the ordered service list for legacy records
+  const ordered = [...allServices].sort((a, b) => {
+    const dA = parseDateToYmd(a.date || a.createdAt || soldPackage.assignedAt) || '';
+    const dB = parseDateToYmd(b.date || b.createdAt || soldPackage.assignedAt) || '';
+    if (dA !== dB) return dA.localeCompare(dB);
+    return getServiceEntrySortTimestampMs(a, dA) - getServiceEntrySortTimestampMs(b, dB);
+  });
+
+  let runningUsed = 0;
+  let previousBalance = soldPackage.serviceValue;
+  let nextUsed = Number(srv.priceInclGst) || 0;
+  let nextBalance = soldPackage.serviceValue - nextUsed;
+  let matched = false;
+
+  for (const item of ordered) {
+    const amt = Number.isFinite(item.priceInclGst) ? item.priceInclGst : 0;
+    if (item.id === srv.id) {
+      previousBalance = soldPackage.serviceValue - runningUsed;
+      nextUsed = runningUsed + amt;
+      nextBalance = soldPackage.serviceValue - nextUsed;
+      matched = true;
+      break;
+    }
+    runningUsed += amt;
+  }
+
+  if (!matched) {
+    const totalUsed = getSoldPackageServicesUsed(soldPackage);
+    const amt = Number.isFinite(srv.priceInclGst) ? srv.priceInclGst : 0;
+    nextUsed = totalUsed;
+    nextBalance = soldPackage.serviceValue - totalUsed;
+    previousBalance = nextBalance + amt;
+  }
+
+  const dateYmd =
+    (srv.date ? parseDateToYmd(srv.date) : null) ||
+    parseDateToYmd(soldPackage.assignedAt) ||
+    getTodayDateInputValue();
+
+  return {
+    customerName: soldPackage.customerName,
+    customerMobileNo: soldPackage.customerMobileNo,
+    receiptNo: soldPackage.receiptNo,
+    packageName: formatPackagePayGetLabel(
+      soldPackage.packageValue,
+      soldPackage.serviceValue
+    ),
+    previousBalance,
+    servicesValueUsed: nextUsed,
+    balanceServicesValue: nextBalance,
+    latestServiceAmount: Number.isFinite(srv.priceInclGst) ? srv.priceInclGst : 0,
+    date: dateYmd,
+    actionType: isInitialPackageService(srv) ? 'assigned' : 'updated',
+    branchId: soldPackage.branchId || branchDetails?.id,
+    branchName: soldPackage.branchName || branchDetails?.name,
+    branchAddress: branchDetails?.address,
+    branchPhone: branchDetails?.phone,
+    branchGstin: branchDetails?.gstin,
+    branchLogoDataUrl: branchDetails?.logoDataUrl,
+    savedAt: srv.createdAt,
+    recordedBy: cleanRecordedBy,
+  };
+}

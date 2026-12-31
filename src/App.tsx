@@ -140,6 +140,7 @@ export default function App() {
   const inFlightServiceSigsRef = useRef<Map<string, string>>(new Map());
   const isMountedRef = useRef(true);
   const [servicesCacheVersion, setServicesCacheVersion] = useState(0);
+  const [hydratingServicesCount, setHydratingServicesCount] = useState(0);
   const [todayYmd, setTodayYmd] = useState<string>(() => getTodayDateInputValue());
 
   useEffect(() => {
@@ -378,11 +379,71 @@ export default function App() {
       return true;
     };
 
+    const currentMonthStart = `${currentMonthPrefix}-01`;
+    const currentMonthEnd = `${currentMonthPrefix}-31`;
+
+    const spansRange = (
+      lo: string,
+      hi: string,
+      rangeStart: string,
+      rangeEnd: string
+    ): boolean => lo <= rangeEnd && hi >= rangeStart;
+
+    const spansHydrationWindow = (
+      assignedYmd: string | null,
+      updatedYmd: string | null
+    ): boolean => {
+      if (!assignedYmd || !updatedYmd) return false;
+      const lo = assignedYmd <= updatedYmd ? assignedYmd : updatedYmd;
+      const hi = assignedYmd <= updatedYmd ? updatedYmd : assignedYmd;
+
+      if (ownerSelectedDate && spansRange(lo, hi, ownerSelectedDate, ownerSelectedDate)) {
+        return true;
+      }
+      if (spansRange(lo, hi, currentMonthStart, currentMonthEnd)) {
+        return true;
+      }
+      if (!hasCustomPeriod) return false;
+
+      if (ownerSelectedYear !== 'all' && ownerSelectedMonth !== 'all') {
+        const mm = String(Number(ownerSelectedMonth)).padStart(2, '0');
+        return spansRange(
+          lo,
+          hi,
+          `${ownerSelectedYear}-${mm}-01`,
+          `${ownerSelectedYear}-${mm}-31`
+        );
+      }
+      if (ownerSelectedYear !== 'all') {
+        return spansRange(
+          lo,
+          hi,
+          `${ownerSelectedYear}-01-01`,
+          `${ownerSelectedYear}-12-31`
+        );
+      }
+      if (ownerSelectedMonth !== 'all') {
+        const mm = String(Number(ownerSelectedMonth)).padStart(2, '0');
+        const loYear = Number(lo.slice(0, 4));
+        const hiYear = Number(hi.slice(0, 4));
+        for (let y = loYear; y <= hiYear; y += 1) {
+          if (spansRange(lo, hi, `${y}-${mm}-01`, `${y}-${mm}-31`)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
     const toFetch = db.soldPackages.filter((pkg) => {
       if (pkg.servicesCount <= 0 && pkg.servicesUsedTotal <= 0) return false;
       const assignedYmd = parseDateToYmd(pkg.assignedAt);
       const updatedYmd = pkg.updatedAt ? parseDateToYmd(pkg.updatedAt) : null;
-      if (!matchesHydrationWindow(assignedYmd) && !matchesHydrationWindow(updatedYmd)) {
+      const inWindow =
+        matchesHydrationWindow(assignedYmd) ||
+        matchesHydrationWindow(updatedYmd) ||
+        (pkg.servicesCount > 1 && spansHydrationWindow(assignedYmd, updatedYmd));
+      if (!inWindow) {
         return false;
       }
       const sig = getPackageServiceSignature(pkg);
@@ -397,6 +458,8 @@ export default function App() {
     });
 
     if (toFetch.length === 0) return;
+
+    setHydratingServicesCount((c) => c + toFetch.length);
 
     toFetch.forEach((pkg) => {
       const sig = getPackageServiceSignature(pkg);
@@ -418,6 +481,11 @@ export default function App() {
             inFlightServiceSigsRef.current.delete(pkg.id);
           }
           console.error('Failed to load service items for package:', pkg.id, err);
+        })
+        .finally(() => {
+          if (isMountedRef.current) {
+            setHydratingServicesCount((c) => Math.max(0, c - 1));
+          }
         });
     });
   }, [
@@ -1393,6 +1461,9 @@ export default function App() {
               onImportPackages={handleImportPackages}
               onUpdatePackage={handleOwnerUpdatePackage}
               onDeletePackage={handleOwnerDeletePackage}
+              servicesCacheRef={packageServicesCacheRef}
+              servicesCacheVersion={servicesCacheVersion}
+              isHydratingServices={hydratingServicesCount > 0}
             />
           ) : (
             <OwnerDashboardView

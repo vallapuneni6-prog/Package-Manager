@@ -13,15 +13,21 @@ import {
 } from 'lucide-react';
 import { fetchSoldPackageServices } from '../data/salonDataClient';
 import {
+  buildPackageServiceInvoicePreview,
+  comparePackageInvoiceRowsNewestFirst,
   compareRegularInvoicesNewestFirst,
   compareSoldPackagesNewestFirst,
   formatCurrency,
   formatDateShort,
   formatPackagePayGetLabel,
+  formatTimeShort,
+  getServiceEntrySortTimestampMs,
   getSoldPackageServicesUsed,
+  getSoldPackageSortTimestampMs,
   getTodayDateInputValue,
   isInitialPackageService,
   normalizeMobile,
+  PackageInvoiceRow,
   parseDateToYmd,
 } from '../data/salonStore';
 import {
@@ -148,7 +154,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     (ThermalInvoiceData & { savedAt?: string; recordedBy?: string }) | null
   >(null);
   const [historyPackage, setHistoryPackage] = useState<SoldPackage | null>(null);
-  const [mobileDetailPackage, setMobileDetailPackage] = useState<SoldPackage | null>(null);
+  const [mobileDetailRow, setMobileDetailRow] = useState<PackageInvoiceRow | null>(null);
   const [mobileDetailRegularBill, setMobileDetailRegularBill] =
     useState<RegularInvoice | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -156,6 +162,7 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
   const [hydratedServices, setHydratedServices] = useState<
     Record<string, { sig: string; items: SoldServiceItem[] }>
   >({});
+  const [hydratingCount, setHydratingCount] = useState(0);
   const hydratedSigsRef = useRef<Record<string, string>>({});
   const inFlightSigsRef = useRef<Record<string, string>>({});
 
@@ -173,6 +180,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     activeTab !== 'dashboard' && packagesPeriodFilter === 'month';
 
   useEffect(() => {
+    const rangeStart = shouldHydrateMonth ? `${currentMonthPrefix}-01` : todayYmd;
+    const rangeEnd = shouldHydrateMonth ? `${currentMonthPrefix}-31` : todayYmd;
+
     const toFetch = db.soldPackages.filter((pkg) => {
       if (pkg.services.length > 0) return false;
       if (pkg.servicesCount <= 0 && pkg.servicesUsedTotal <= 0) return false;
@@ -184,7 +194,10 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
       const updatedInRange = shouldHydrateMonth
         ? Boolean(updatedYmd && updatedYmd.startsWith(currentMonthPrefix))
         : updatedYmd === todayYmd;
-      if (!assignedInRange && !updatedInRange) return false;
+      const spansRange =
+        pkg.servicesCount > 1 &&
+        Boolean(assignedYmd && updatedYmd && assignedYmd <= rangeEnd && updatedYmd >= rangeStart);
+      if (!assignedInRange && !updatedInRange && !spansRange) return false;
       const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
       if (hydratedSigsRef.current[pkg.id] === sig) return false;
       if (inFlightSigsRef.current[pkg.id] === sig) return false;
@@ -192,6 +205,8 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     });
 
     if (toFetch.length === 0) return;
+
+    setHydratingCount((c) => c + toFetch.length);
 
     toFetch.forEach((pkg) => {
       const sig = `${pkg.servicesCount}:${pkg.servicesUsedTotal}:${pkg.updatedAt || ''}`;
@@ -215,6 +230,9 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             delete inFlightSigsRef.current[pkg.id];
           }
           console.error('Failed to load service items for package:', pkg.id, err);
+        })
+        .finally(() => {
+          setHydratingCount((c) => Math.max(0, c - 1));
         });
     });
   }, [db.soldPackages, todayYmd, currentMonthPrefix, shouldHydrateMonth]);
@@ -645,30 +663,98 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
     return d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
   }, [currentMonthPrefix]);
 
-  const currentMonthPackages = useMemo(() => {
-    return db.soldPackages
-      .filter((pkg) => {
-        const ymd = parseDateToYmd(pkg.assignedAt);
-        return Boolean(ymd && ymd.startsWith(currentMonthPrefix));
-      })
-      .sort(compareSoldPackagesNewestFirst);
-  }, [db.soldPackages, currentMonthPrefix]);
+  const currentMonthPackageInvoiceRows = useMemo(() => {
+    const rows: PackageInvoiceRow[] = [];
 
-  const todayPackages = useMemo(
-    () =>
-      currentMonthPackages.filter(
-        (pkg) => parseDateToYmd(pkg.assignedAt) === todayYmd
-      ),
-    [currentMonthPackages, todayYmd]
+    for (const pkg of db.soldPackages) {
+      const assignedYmd = parseDateToYmd(pkg.assignedAt) || '';
+      if (assignedYmd && assignedYmd.startsWith(currentMonthPrefix)) {
+        rows.push({
+          rowId: `pkg:${pkg.id}`,
+          kind: 'new',
+          pkg,
+          dateYmd: assignedYmd,
+          sortTimeMs: getSoldPackageSortTimestampMs(pkg),
+          timeDisplayIso: pkg.assignedAt,
+          amount: Number(pkg.packageValue) || 0,
+          receiptNo: pkg.receiptNo,
+        });
+      }
+
+      const items =
+        pkg.services.length > 0
+          ? pkg.services
+          : hydratedServices[pkg.id]?.items ?? [];
+
+      if (items.length > 0) {
+        for (const srv of items) {
+          const amount = Number(srv.priceInclGst) || 0;
+          if (amount <= 0) continue;
+          if (isInitialPackageService(srv)) continue;
+          const srvYmd = parseDateToYmd(srv.date || srv.createdAt || pkg.assignedAt) || '';
+          if (srvYmd && srvYmd.startsWith(currentMonthPrefix)) {
+            rows.push({
+              rowId: `srv:${pkg.id}:${srv.id}`,
+              kind: 'used',
+              pkg,
+              service: srv,
+              allServices: items,
+              dateYmd: srvYmd,
+              sortTimeMs: getServiceEntrySortTimestampMs(srv, srvYmd),
+              timeDisplayIso: srv.createdAt || srv.invoice?.savedAt,
+              amount,
+              receiptNo: pkg.receiptNo,
+            });
+          }
+        }
+      }
+    }
+
+    return rows.sort(comparePackageInvoiceRowsNewestFirst);
+  }, [db.soldPackages, currentMonthPrefix, hydratedServices]);
+
+  const todayPackageInvoiceRows = useMemo(
+    () => currentMonthPackageInvoiceRows.filter((row) => row.dateYmd === todayYmd),
+    [currentMonthPackageInvoiceRows, todayYmd]
   );
 
-  const visiblePackages =
-    packagesPeriodFilter === 'today' ? todayPackages : currentMonthPackages;
+  const visiblePackageRows =
+    packagesPeriodFilter === 'today'
+      ? todayPackageInvoiceRows
+      : currentMonthPackageInvoiceRows;
 
-  const visiblePackagesValueTotal = useMemo(
-    () => visiblePackages.reduce((acc, pkg) => acc + (Number(pkg.packageValue) || 0), 0),
-    [visiblePackages]
-  );
+  const visiblePackageBreakdown = useMemo(() => {
+    let newCount = 0;
+    let newTotal = 0;
+    let usedCount = 0;
+    let usedTotal = 0;
+    for (const row of visiblePackageRows) {
+      if (row.kind === 'new') {
+        newCount += 1;
+        newTotal += row.amount;
+      } else {
+        usedCount += 1;
+        usedTotal += row.amount;
+      }
+    }
+    return { newCount, newTotal, usedCount, usedTotal };
+  }, [visiblePackageRows]);
+
+  const openUsedServiceInvoice = (row: PackageInvoiceRow) => {
+    if (!row.service) return;
+    const branchDetails: SalonBranch | undefined = managerBranchesForHistory.find(
+      (b) => b.id === row.pkg.branchId
+    ) ?? managerBranchesForHistory[0];
+    setViewingRegularInvoice(
+      buildPackageServiceInvoicePreview(
+        row.pkg,
+        row.service,
+        row.allServices ?? [],
+        branchDetails,
+        row.service.createdByName || row.pkg.createdByName
+      )
+    );
+  };
 
   const currentMonthRegularBills = useMemo(() => {
     return db.regularInvoices
@@ -878,9 +964,13 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                       : currentMonthLabel}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                    Read-only reference · {visiblePackages.length}{' '}
-                    {visiblePackages.length === 1 ? 'package' : 'packages'} ·{' '}
-                    {formatCurrency(visiblePackagesValueTotal)} received
+                    {visiblePackageRows.length}{' '}
+                    {visiblePackageRows.length === 1 ? 'invoice' : 'invoices'} · New(
+                    {visiblePackageBreakdown.newCount}):{' '}
+                    {formatCurrency(visiblePackageBreakdown.newTotal)} · Used(
+                    {visiblePackageBreakdown.usedCount}):{' '}
+                    {formatCurrency(visiblePackageBreakdown.usedTotal)}
+                    {hydratingCount > 0 ? ' · Syncing…' : ''}
                   </p>
                 </div>
                 <div
@@ -890,10 +980,10 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 >
                   {(
                     [
-                      { id: 'today', label: `Today (${todayPackages.length})` },
+                      { id: 'today', label: `Today (${todayPackageInvoiceRows.length})` },
                       {
                         id: 'month',
-                        label: `This Month (${currentMonthPackages.length})`,
+                        label: `This Month (${currentMonthPackageInvoiceRows.length})`,
                       },
                     ] as const
                   ).map((opt) => {
@@ -917,60 +1007,84 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 </div>
               </div>
 
-              {visiblePackages.length === 0 ? (
+              {visiblePackageRows.length === 0 ? (
                 <div className="py-16 px-6 text-center">
                   <p className="text-sm font-medium text-slate-900">
                     {packagesPeriodFilter === 'today'
-                      ? 'No packages assigned today yet'
-                      : `No packages for ${currentMonthLabel} yet`}
+                      ? 'No package invoices today yet'
+                      : `No package invoices for ${currentMonthLabel} yet`}
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     {packagesPeriodFilter === 'today'
-                      ? 'Packages assigned today will appear here for reference.'
-                      : 'Packages assigned in the current month will appear here for reference.'}
+                      ? 'New package assignments and used package redemptions from today will appear here.'
+                      : 'New package assignments and used package redemptions from this month will appear here.'}
                   </p>
                   {packagesPeriodFilter === 'today' &&
-                    currentMonthPackages.length > 0 && (
+                    currentMonthPackageInvoiceRows.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setPackagesPeriodFilter('month')}
                         className="mt-4 inline-flex items-center px-3.5 py-2 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
                       >
-                        View This Month ({currentMonthPackages.length})
+                        View This Month ({currentMonthPackageInvoiceRows.length})
                       </button>
                     )}
                 </div>
               ) : (
                 <>
-                  {/* Mobile Compact Table: Customer Name + Clickable Mobile No */}
+                  {/* Mobile Compact Table: Customer Name (+ New/Used badge) + Clickable Mobile No */}
                   <div className="lg:hidden">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
-                          <th className="py-2.5 px-4">Customer Name</th>
+                          <th className="py-2.5 px-4">Customer / Type</th>
                           <th className="py-2.5 px-4 text-right whitespace-nowrap">
                             Mobile No
                           </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 text-sm">
-                        {visiblePackages.map((pkg) => (
-                          <tr key={pkg.id} className="hover:bg-slate-50/90 transition-colors">
-                            <td className="py-3 px-4 font-medium text-slate-900 break-words">
-                              {pkg.customerName}
-                            </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => setMobileDetailPackage(pkg)}
-                                aria-label={`View details for ${pkg.customerName} (${pkg.customerMobileNo})`}
-                                className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
-                              >
-                                {pkg.customerMobileNo}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                        {visiblePackageRows.map((row) => {
+                          const timeText = formatTimeShort(row.timeDisplayIso);
+                          return (
+                            <tr key={row.rowId} className="hover:bg-slate-50/90 transition-colors">
+                              <td className="py-3 px-4">
+                                <span className="font-medium text-slate-900 break-words block">
+                                  {row.pkg.customerName}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none border ${
+                                      row.kind === 'new'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    }`}
+                                  >
+                                    {row.kind === 'new' ? 'New' : 'Used'}
+                                  </span>
+                                  <span className="font-mono text-[11px] tabular-nums text-slate-600">
+                                    {formatCurrency(row.amount)}
+                                  </span>
+                                  {timeText && (
+                                    <span className="text-[10.5px] text-slate-400 tabular-nums">
+                                      · {timeText}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap align-top">
+                                <button
+                                  type="button"
+                                  onClick={() => setMobileDetailRow(row)}
+                                  aria-label={`View details for ${row.pkg.customerName} (${row.pkg.customerMobileNo})`}
+                                  className="font-mono text-xs font-semibold tabular-nums text-naturals-700 underline underline-offset-2 decoration-naturals-300 hover:text-naturals-900 cursor-pointer"
+                                >
+                                  {row.pkg.customerMobileNo}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -978,80 +1092,123 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   {/* Desktop Full Table */}
                   <div className="hidden lg:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
-                        <th className="py-3 px-5 whitespace-nowrap">Date</th>
-                        <th className="py-3 px-5 whitespace-nowrap">Receipt No</th>
-                        <th className="py-3 px-5 whitespace-nowrap">Customer</th>
-                        <th className="py-3 px-5 whitespace-nowrap">Package</th>
-                        <th className="py-3 px-5 text-right whitespace-nowrap">Used</th>
-                        <th className="py-3 px-5 text-right whitespace-nowrap">Balance</th>
-                        <th className="py-3 px-5 whitespace-nowrap">Status</th>
-                        <th className="py-3 px-5 text-right whitespace-nowrap">Details</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 text-sm">
-                      {visiblePackages.map((pkg) => {
-                        const used = getSoldPackageServicesUsed(pkg);
-                        const balance = pkg.serviceValue - used;
-                        const isActive = pkg.serviceValue > 0 && balance > 0;
-                        return (
-                          <tr key={pkg.id} className="hover:bg-slate-50/90 transition-colors">
-                            <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
-                              {formatDateShort(pkg.assignedAt)}
-                            </td>
-                            <td className="py-3.5 px-5 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
-                              {pkg.receiptNo}
-                            </td>
-                            <td className="py-3.5 px-5 whitespace-nowrap">
-                              <span className="font-medium text-slate-900 block">
-                                {pkg.customerName}
-                              </span>
-                              <span className="text-xs font-mono tabular-nums text-slate-500">
-                                {pkg.customerMobileNo}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-5 text-slate-800 tabular-nums whitespace-nowrap">
-                              {formatPackagePayGetLabel(pkg.packageValue, pkg.serviceValue)}
-                            </td>
-                            <td className="py-3.5 px-5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                              {formatCurrency(used)}
-                            </td>
-                            <td
-                              className={`py-3.5 px-5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
-                                isActive
-                                  ? 'text-naturals-700'
-                                  : balance === 0
-                                  ? 'text-slate-600'
-                                  : 'text-amber-700'
-                              }`}
-                            >
-                              {formatCurrency(balance)}
-                            </td>
-                            <td className="py-3.5 px-5 whitespace-nowrap">
-                              <span
-                                className={`text-xs font-medium ${
-                                  isActive ? 'text-emerald-700' : 'text-slate-500'
+                      <thead>
+                        <tr className="bg-white border-b border-slate-200 text-xs font-medium text-slate-500">
+                          <th className="py-3 px-5 whitespace-nowrap">Date &amp; Time</th>
+                          <th className="py-3 px-5 whitespace-nowrap">Receipt No</th>
+                          <th className="py-3 px-5 whitespace-nowrap">Type</th>
+                          <th className="py-3 px-5 whitespace-nowrap">Customer</th>
+                          <th className="py-3 px-5 whitespace-nowrap">Package / Details</th>
+                          <th className="py-3 px-5 text-right whitespace-nowrap">Amount</th>
+                          <th className="py-3 px-5 text-right whitespace-nowrap">Balance</th>
+                          <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-sm">
+                        {visiblePackageRows.map((row) => {
+                          const { pkg } = row;
+                          const used = getSoldPackageServicesUsed(pkg);
+                          const balance = pkg.serviceValue - used;
+                          const isActive = pkg.serviceValue > 0 && balance > 0;
+                          const timeText = formatTimeShort(row.timeDisplayIso);
+                          return (
+                            <tr key={row.rowId} className="hover:bg-slate-50/90 transition-colors">
+                              <td className="py-3.5 px-5 whitespace-nowrap">
+                                <span className="font-mono text-xs tabular-nums text-slate-700 block">
+                                  {formatDateShort(`${row.dateYmd}T12:00:00`)}
+                                </span>
+                                {timeText && (
+                                  <span className="text-[11px] text-slate-400 tabular-nums">
+                                    {timeText}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-5 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                                {pkg.receiptNo}
+                              </td>
+                              <td className="py-3.5 px-5 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                                    row.kind === 'new'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {row.kind === 'new' ? 'New Package' : 'Used'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-5 whitespace-nowrap">
+                                <span className="font-medium text-slate-900 block">
+                                  {pkg.customerName}
+                                </span>
+                                <span className="text-xs font-mono tabular-nums text-slate-500">
+                                  {pkg.customerMobileNo}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-5 whitespace-nowrap">
+                                <span className="text-slate-800 tabular-nums block">
+                                  {formatPackagePayGetLabel(pkg.packageValue, pkg.serviceValue)}
+                                </span>
+                                {row.kind === 'used' && row.service?.serviceName && (
+                                  <span className="text-[11px] text-slate-500">
+                                    {row.service.serviceName}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-5 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                                <span
+                                  className={
+                                    row.kind === 'new' ? 'text-slate-900' : 'text-amber-800'
+                                  }
+                                >
+                                  {formatCurrency(row.amount)}
+                                </span>
+                              </td>
+                              <td
+                                className={`py-3.5 px-5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                                  isActive
+                                    ? 'text-naturals-700'
+                                    : balance === 0
+                                    ? 'text-slate-600'
+                                    : 'text-amber-700'
                                 }`}
                               >
-                                {isActive ? 'Active' : 'Closed'}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => setHistoryPackage(pkg)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                                History
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                {formatCurrency(balance)}
+                                <span
+                                  className={`block text-[10.5px] font-medium ${
+                                    isActive ? 'text-emerald-700' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {isActive ? 'Active' : 'Closed'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {row.kind === 'used' && row.service && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openUsedServiceInvoice(row)}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                    >
+                                      <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Invoice
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setHistoryPackage(pkg)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                                    History
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 </>
               )}
@@ -1961,19 +2118,21 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
         </div>
       )}
 
-      {/* Mobile Package Details Popup */}
-      {mobileDetailPackage && (() => {
-        const pkg = mobileDetailPackage;
+      {/* Mobile Package / Used Invoice Details Popup */}
+      {mobileDetailRow && (() => {
+        const row = mobileDetailRow;
+        const { pkg } = row;
         const used = getSoldPackageServicesUsed(pkg);
         const balance = pkg.serviceValue - used;
         const isActive = pkg.serviceValue > 0 && balance > 0;
+        const timeText = formatTimeShort(row.timeDisplayIso);
         return (
           <div
             className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/50 print:hidden"
             role="dialog"
             aria-modal="true"
             aria-labelledby="mgr-mobile-pkg-detail-title"
-            onClick={() => setMobileDetailPackage(null)}
+            onClick={() => setMobileDetailRow(null)}
           >
             <div
               className="w-full bg-white rounded-t-2xl shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)]"
@@ -1981,19 +2140,30 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
             >
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <h2
-                    id="mgr-mobile-pkg-detail-title"
-                    className="font-display text-base font-semibold text-slate-900 truncate"
-                  >
-                    {pkg.customerName}
-                  </h2>
+                  <div className="flex items-center gap-2">
+                    <h2
+                      id="mgr-mobile-pkg-detail-title"
+                      className="font-display text-base font-semibold text-slate-900 truncate"
+                    >
+                      {pkg.customerName}
+                    </h2>
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
+                        row.kind === 'new'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {row.kind === 'new' ? 'New' : 'Used'}
+                    </span>
+                  </div>
                   <p className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
                     {pkg.customerMobileNo}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setMobileDetailPackage(null)}
+                  onClick={() => setMobileDetailRow(null)}
                   aria-label="Close package details"
                   className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
                 >
@@ -2005,10 +2175,11 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">
-                      Date
+                      Date &amp; Time
                     </span>
                     <span className="font-mono text-xs tabular-nums text-slate-900">
-                      {formatDateShort(pkg.assignedAt)}
+                      {formatDateShort(`${row.dateYmd}T12:00:00`)}
+                      {timeText ? ` · ${timeText}` : ''}
                     </span>
                   </div>
                   <div>
@@ -2029,10 +2200,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   </div>
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">
-                      Used
+                      {row.kind === 'new' ? 'Package Amount' : 'Service Used'}
                     </span>
-                    <span className="font-mono text-sm tabular-nums text-slate-800">
-                      {formatCurrency(used)}
+                    <span
+                      className={`font-mono text-sm font-semibold tabular-nums ${
+                        row.kind === 'new' ? 'text-slate-900' : 'text-amber-800'
+                      }`}
+                    >
+                      {formatCurrency(row.amount)}
                     </span>
                   </div>
                   <div>
@@ -2053,6 +2228,14 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   </div>
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">
+                      Total Used
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-slate-800">
+                      {formatCurrency(used)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-500 block">
                       Status
                     </span>
                     <span
@@ -2065,17 +2248,30 @@ export const ManagerPortal: React.FC<ManagerPortalProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-200 flex justify-end">
+                <div className="pt-3 border-t border-slate-200 flex gap-2">
+                  {row.kind === 'used' && row.service && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileDetailRow(null);
+                        openUsedServiceInvoice(row);
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-medium text-naturals-700 bg-white hover:bg-naturals-50 border border-naturals-200 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <ReceiptText className="w-4 h-4" aria-hidden="true" />
+                      Invoice
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      setMobileDetailPackage(null);
+                      setMobileDetailRow(null);
                       setHistoryPackage(pkg);
                     }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-medium text-white bg-naturals-700 hover:bg-naturals-800 rounded-lg transition-colors cursor-pointer"
                   >
                     <History className="w-4 h-4" aria-hidden="true" />
-                    View History
+                    History
                   </button>
                 </div>
               </div>
